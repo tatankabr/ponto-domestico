@@ -1,0 +1,10 @@
+{
+  "name": "ponto-domestico",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Controle de jornada de empregadas domésticas (LC 150/2015)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node --test test/*.test.js" },
+  "engines": { "node": ">=22.13" },
+  "license": "MIT"
+}

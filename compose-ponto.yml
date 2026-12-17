@@ -1,0 +1,26 @@
+# docker-compose.yml de exemplo (ver COMO-INSTALAR.md). Variáveis ${...} vêm do .env ao lado.
+services:
+  ponto:
+    image: ghcr.io/tatankabr/ponto-domestico:latest
+    container_name: ponto
+    user: "1000:1000"                  # dono da pasta de dados
+    environment:
+      - TZ_NAME=America/Fortaleza      # fuso usado no cálculo (Recife, Fortaleza, Sao_Paulo...)
+      # endereço que as empregadas usam (a digital fica presa a este domínio)
+      - PUBLIC_ORIGIN=https://ponto.${DOMINIO}
+      # login do empregador criado no primeiro início
+      - ADMIN_USER=${PONTO_ADMIN_USER}
+      - ADMIN_PASSWORD=${PONTO_ADMIN_PASSWORD}
+      # empregador só entra com o Cloudflare Access (ponto-admin.) ou pela rede de casa
+      - CF_ACCESS_TEAM_DOMAIN=${CF_ACCESS_TEAM_DOMAIN}
+      - CF_ACCESS_AUD=${PONTO_ACCESS_AUD}
+      - ADMIN_EMAILS=${PONTO_ADMIN_EMAILS}
+      - ADMIN_LOCAL_NETS=192.168.0.0/24 # troque pela faixa da sua rede
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+    # Sem "ports": o acesso de fora é só pelo cloudflared (http://ponto:8080), que
+    # precisa estar na mesma rede Docker. Para testar direto na rede de casa,
+    # descomente e acrescente COOKIE_SECURE=false (sem HTTPS a digital não funciona):
+    # ports:
+    #   - "8095:8080"
