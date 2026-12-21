@@ -116,3 +116,24 @@ test('valores: divisor 210, extras a 50% e reflexo no DSR', () => {
   assert.equal(v2.dsr, Math.round(150 / v2.workdays * v2.rest * 100) / 100);
   assert.equal(C.calcValues({ month: '2026-11', emp: {}, totals: {}, holidaysByDate: {} }), null);
 });
+
+test('feriado pago em dobro entra só na 100%, nunca na 50% (sem pagamento em duplicidade)', () => {
+  const e = { ...emp, admission: '2026-11-19', salary_cents: 210000, divisor: 210, he_pct: 50 };
+  const byDate = {
+    '2026-11-19': P('2026-11-19', '08:00', '12:00', '13:00', '18:00'), // quinta: 1 h além das 8 h previstas
+    '2026-11-20': P('2026-11-20', '08:00', '12:00'), // feriado trabalhado, decidido "em dobro"
+  };
+  const hol = { '2026-11-20': { name: 'Feriado', decision: 'dobro' } };
+  const m = C.calcMonth({ month: '2026-11', emp: e, punchesByDate: byDate, holidaysByDate: hol, marksByDate: {}, until: '2026-11-20' });
+  const fer = m.days.find((d) => d.date === '2026-11-20');
+  assert.equal(fer.he100, 240); assert.equal(fer.saldo, 0); assert.equal(fer.expected, 0);
+  assert.equal(m.totals.he100, 240);
+  assert.equal(m.totals.he50, m.days.reduce((s, d) => s + (d.saldo || 0), 0)); // 50% vem só do saldo dos dias comuns
+  assert.ok(m.totals.he50 < 240);
+  // valores: hora = 2100/210 = 10; 100% = 4 h × 10 × 2 = 80; 50% = he50 × 10 × 1,5
+  assert.equal(m.values.he100, 80);
+  assert.equal(m.values.he50, Math.round((m.totals.he50 / 60) * 10 * 1.5 * 100) / 100);
+  // compensado: as mesmas 4 h viram dia normal (saldo), e nada na 100%
+  const m2 = C.calcMonth({ month: '2026-11', emp: e, punchesByDate: byDate, holidaysByDate: { '2026-11-20': { name: 'Feriado', decision: 'compensado' } }, marksByDate: {}, until: '2026-11-20' });
+  assert.equal(m2.totals.he100, 0);
+});
