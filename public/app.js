@@ -86,7 +86,7 @@ function render() {
   if (!S.user) { app.innerHTML = loginView().s; return; }
   const tabs = S.user.role === 'employer'
     ? [['hoje', 'Hoje'], ['espelho', 'Espelho'], ['pedidos', 'Pedidos'], ['feriados', 'Feriados'], ['equipe', 'Empregadas'], ['docs', 'Documentos'], ['historico', 'Histórico'], ['conta', 'Conta']]
-    : [['ponto', 'Ponto'], ['espelho', 'Meu espelho'], ['ajustes', 'Ajustes'], ['conta', 'Conta']];
+    : [['ponto', 'Ponto'], ['espelho', 'Meu espelho'], ['ajustes', 'Ajustes'], ['docs', 'Documentos'], ['conta', 'Conta']];
   if (!S.tab || !tabs.some((t) => t[0] === S.tab)) S.tab = tabs[0][0];
   app.innerHTML = html`
     <header class="top">
@@ -572,7 +572,7 @@ function devicesBox(e) {
 }
 async function viewHistorico() {
   const rows = await api('GET', '/api/audit');
-  const A = { marcacao: 'Marcação', marcacao_anulada: 'Marcação anulada', pedido_ajuste: 'Pedido de ajuste', pedido_aprovado: 'Pedido aprovado', pedido_recusado: 'Pedido recusado', ocorrencia_lancada: 'Ocorrência', ocorrencia_removida: 'Ocorrência removida', mes_fechado: 'Mês fechado', mes_reaberto: 'Mês reaberto', espelho_aceito: 'Espelho aceito', espelho_contestado: 'Espelho contestado', login: 'Login', login_falhou: 'Login falhou', empregada_criada: 'Empregada criada', empregada_alterada: 'Cadastro alterado', senha_redefinida: 'Senha redefinida', troca_senha: 'Troca de senha', feriado_criado: 'Feriado criado', feriado_removido: 'Feriado removido', configuracao: 'Configuração' };
+  const A = { marcacao: 'Marcação', marcacao_anulada: 'Marcação anulada', pedido_ajuste: 'Pedido de ajuste', pedido_aprovado: 'Pedido aprovado', pedido_recusado: 'Pedido recusado', ocorrencia_lancada: 'Ocorrência', ocorrencia_removida: 'Ocorrência removida', mes_fechado: 'Mês fechado', mes_reaberto: 'Mês reaberto', espelho_aceito: 'Espelho aceito', espelho_contestado: 'Espelho contestado', login: 'Login', login_falhou: 'Login falhou', empregada_criada: 'Empregada criada', empregada_alterada: 'Cadastro alterado', senha_redefinida: 'Senha redefinida', troca_senha: 'Troca de senha', feriado_criado: 'Feriado criado', feriado_removido: 'Feriado removido', configuracao: 'Configuração', documento_salvo: 'Documento salvo', documento_aberto: 'Documento aberto pela empregada' };
   return html`<div class="card"><h3>Histórico (últimos 300 eventos)</h3><ul class="plist small audit">${rows.map((r) => html`<li><b>${fmtDateTime(r.at)}</b> · ${A[r.action] || r.action} · ${r.user_name || '—'}${r.ip ? ` · ${r.ip}` : ''}<details><summary>detalhes</summary><code>${r.detail || ''}</code></details></li>`)}</ul></div>`;
 }
 async function viewConta() {
@@ -607,6 +607,13 @@ async function viewConta() {
 const fileB64 = (file) => new Promise((ok, err) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => err(new Error('Não consegui ler o arquivo')); r.readAsDataURL(file); });
 const PIX_KINDS = [['salario', 'Salário'], ['ferias', 'Férias'], ['13-1', '13º (1ª parcela)'], ['13-2', '13º (2ª parcela)'], ['rescisao', 'Rescisão'], ['adiantamento', 'Adiantamento'], ['outro', 'Outro']];
 const fmtSize = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+async function viewMyDocs() {
+  const files = await api('GET', '/api/my/docs');
+  return html`<div class="card"><h3>Meus documentos</h3>
+    <p class="muted small">Recibos do eSocial e comprovantes de pagamento.</p>
+    ${files.length ? html`<ul class="plist small">${files.map((f) => html`<li><a href="/api/my/docs/download?path=${encodeURIComponent(f.path)}" target="_blank" rel="noopener">${f.path.split('/').slice(1).join(' / ')}</a> <span class="muted">${fmtSize(f.size)}</span></li>`)}</ul>` : html`<p class="muted">Nenhum documento ainda.</p>`}
+  </div>`;
+}
 async function viewDocs() {
   const emps = (await api('GET', '/api/employees')).filter((e) => e.active);
   if (!emps.length) return html`<p class="muted">Cadastre uma empregada primeiro.</p>`;
@@ -673,7 +680,7 @@ function domesticaPreviewView(r, empId, month) {
   </div>`;
 }
 
-const VIEWS = { docs: viewDocs, ponto: viewPonto, espelho: () => (S.user.role === 'employer' ? viewEspelhoPatrao() : viewMeuEspelho()), ajustes: viewAjustes, hoje: viewHoje, pedidos: viewPedidos, feriados: viewFeriados, equipe: viewEquipe, historico: viewHistorico, conta: viewConta };
+const VIEWS = { docs: () => (S.user.role === 'employer' ? viewDocs() : viewMyDocs()), ponto: viewPonto, espelho: () => (S.user.role === 'employer' ? viewEspelhoPatrao() : viewMeuEspelho()), ajustes: viewAjustes, hoje: viewHoje, pedidos: viewPedidos, feriados: viewFeriados, equipe: viewEquipe, historico: viewHistorico, conta: viewConta };
 
 // ---------- eventos ----------
 document.addEventListener('click', async (ev) => {

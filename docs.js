@@ -103,8 +103,9 @@ function uniquePath(dir, base, ext) {
   return f;
 }
 const rel = (f) => path.relative(DOCS_DIR, f).split(path.sep).join('/');
+const docRoot = (emp) => path.join(DOCS_DIR, safeName(emp.name));
 function listDocs(emp) {
-  const root = path.join(DOCS_DIR, safeName(emp.name));
+  const root = docRoot(emp);
   const out = [];
   const walk = (d) => {
     if (!fs.existsSync(d)) return;
@@ -117,9 +118,11 @@ function listDocs(emp) {
   walk(root);
   return out.sort((a, b) => b.path.localeCompare(a.path));
 }
-function resolveDoc(relPath) {
+// emp: se informado, só aceita arquivos dentro da pasta dessa empregada.
+function resolveDoc(relPath, emp = null) {
   const f = path.resolve(DOCS_DIR, String(relPath || ''));
-  if (!f.startsWith(path.resolve(DOCS_DIR) + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) return null;
+  const base = path.resolve(emp ? docRoot(emp) : DOCS_DIR) + path.sep;
+  if (!f.startsWith(base) || !fs.existsSync(f) || !fs.statSync(f).isFile()) return null;
   return f;
 }
 
@@ -168,4 +171,4 @@ function parseDomestica(text, month) {
   return { days, problems };
 }
 
-module.exports = { DOCS_DIR, norm, safeName, pdfPages, isPdf, fileKind, parseEsocialPages, groupEsocial, matchEmployee, extractPages, employeeDir, uniquePath, rel, listDocs, resolveDoc, saveTemp, tempPath, parseDomestica, monthFromText };
+module.exports = { DOCS_DIR, norm, safeName, pdfPages, isPdf, fileKind, parseEsocialPages, groupEsocial, matchEmployee, extractPages, employeeDir, uniquePath, rel, docRoot, listDocs, resolveDoc, saveTemp, tempPath, parseDomestica, monthFromText };
