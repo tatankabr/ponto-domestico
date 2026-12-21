@@ -143,6 +143,14 @@ const empCols = db.prepare('PRAGMA table_info(employees)').all().map((c) => c.na
 const devCols = db.prepare('PRAGMA table_info(devices)').all().map((c) => c.name);
 for (const [c, t] of [['cred_id', 'TEXT'], ['cred_pubkey', 'TEXT'], ['cred_alg', 'INTEGER'], ['sign_count', 'INTEGER'], ['bio_at', 'INTEGER']]) if (!devCols.includes(c)) db.exec(`ALTER TABLE devices ADD COLUMN ${c} ${t}`);
 db.exec('CREATE TABLE IF NOT EXISTS webauthn_nonces (nonce TEXT PRIMARY KEY, used_at INTEGER NOT NULL)');
+for (const [c, t] of [['salary_cents', 'INTEGER'], ['divisor', 'INTEGER NOT NULL DEFAULT 210'], ['he_pct', 'INTEGER NOT NULL DEFAULT 50'], ['full_name', 'TEXT']]) if (!empCols.includes(c)) db.exec(`ALTER TABLE employees ADD COLUMN ${c} ${t}`);
+db.exec(`CREATE TABLE IF NOT EXISTS holiday_decisions (
+  employee_id INTEGER NOT NULL REFERENCES employees(id),
+  date TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('dobro','compensado')),
+  decided_by INTEGER, decided_at INTEGER NOT NULL,
+  PRIMARY KEY (employee_id, date)
+)`);
 if (!empCols.includes('require_pin')) db.exec('ALTER TABLE employees ADD COLUMN require_pin INTEGER NOT NULL DEFAULT 1');
 
 function get(sql, ...p) { return db.prepare(sql).get(...p); }

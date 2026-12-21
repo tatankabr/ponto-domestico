@@ -120,3 +120,13 @@ button.cell { border: 0; padding: 0; background: none; color: inherit; text-deco
 .paircode .code { font: 700 2.2rem/1.2 ui-monospace, monospace; letter-spacing: .12em; color: var(--pri); }
 details > summary { cursor: pointer; font-weight: 600; }
 .pin-alt { text-align: left; margin: .4rem 0; } .pin-alt summary { font-weight: 400; color: var(--pri2); }
+.chip { padding: .1rem .55rem; border-radius: 12px; font-size: .78rem; margin-right: .3rem; }
+.chip.on { background: var(--pri); border-color: var(--pri); color: #fff; }
+.holdec { margin-right: .6rem; }
+table.mini { border-collapse: collapse; width: 100%; font-size: .85rem; margin: .5rem 0; }
+table.mini th, table.mini td { border-bottom: 1px solid var(--line); padding: .3rem; text-align: left; }
+table.mini tr.muted td { color: var(--mut); }
+.preview { margin-top: .8rem; }
+input[type=file] { border: 0; padding: .4rem 0; }
+@media print { .values { page-break-inside: avoid; } .holdec { display: none; } }
+[hidden] { display: none !important; }

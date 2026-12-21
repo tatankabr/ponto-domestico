@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { get, all, run, tx, setting, setSetting } = require('./db');
 const C = require('./calc');
+const D = require('./docs');
 
 const PORT = Number(process.env.PORT || 8080);
 const SESSION_DAYS = Number(process.env.SESSION_DAYS || 120);
@@ -70,9 +71,9 @@ function send(res, status, body, headers = {}) {
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const bad = (msg) => { throw new HttpError(400, msg); };
 
-async function readJson(req) {
+async function readJson(req, limit = 256 * 1024) {
   let size = 0; const chunks = [];
-  for await (const c of req) { size += c.length; if (size > 256 * 1024) throw new HttpError(413, 'Corpo grande demais'); chunks.push(c); }
+  for await (const c of req) { size += c.length; if (size > limit) throw new HttpError(413, 'Corpo grande demais'); chunks.push(c); }
   if (!chunks.length) return {};
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { bad('JSON inválido'); }
 }
@@ -272,7 +273,7 @@ function holidaysForMonth(month) {
   for (const h of custom) {
     const date = h.date || `${y}-${h.md}`;
     if (h.treatment === 'ignorar') { delete map[date]; continue; }
-    map[date] = { id: h.id, date, name: h.name, treatment: h.treatment, national: false, recurring: !h.date };
+    map[date] = { id: h.id, date, name: h.name, national: false, recurring: !h.date };
   }
   return map;
 }
@@ -286,6 +287,13 @@ function punchesForMonth(empId, month, { includeVoided = false } = {}) {
                     WHERE p.employee_id = ? AND p.work_date LIKE ? ${includeVoided ? '' : 'AND p.voided_at IS NULL'} ORDER BY p.ts`, empId, `${month}-%`);
   return rows;
 }
+function holidaysWithDecisions(empId, month) {
+  const map = holidaysForMonth(month);
+  for (const r of all('SELECT date, decision FROM holiday_decisions WHERE employee_id = ? AND date LIKE ?', empId, `${month}-%`)) {
+    if (map[r.date]) map[r.date] = { ...map[r.date], decision: r.decision };
+  }
+  return map;
+}
 function buildMonth(empId, month, { now = Date.now() } = {}) {
   if (!/^\d{4}-\d{2}$/.test(month)) bad('Mês inválido');
   const emp = empRow(empId);
@@ -297,12 +305,12 @@ function buildMonth(empId, month, { now = Date.now() } = {}) {
   const prevMonthLast = get('SELECT ts FROM punches WHERE employee_id = ? AND voided_at IS NULL AND work_date < ? ORDER BY ts DESC LIMIT 1', empId, `${month}-01`);
   const today = C.todayLocal(now);
   const result = C.calcMonth({
-    month, emp, punchesByDate: byDate, holidaysByDate: holidaysForMonth(month), marksByDate: marksForMonth(empId, month),
+    month, emp, punchesByDate: byDate, holidaysByDate: holidaysWithDecisions(empId, month), marksByDate: marksForMonth(empId, month),
     prevLastOutTs: prevMonthLast ? prevMonthLast.ts : null, negativePolicy: setting('negative_policy', 'desconsiderar'), until: today,
   });
   for (const d of result.days) d.punches = (d.punches || []).map(slimPunch);
   result.voided = rows.filter((p) => p.voided_at).map(slimPunch);
-  result.employee = { id: emp.id, name: emp.name, role_title: emp.role_title, schedule: emp.schedule, dsr_weekday: emp.dsr_weekday, min_interval: emp.min_interval, admission: emp.admission };
+  result.employee = { id: emp.id, name: emp.name, full_name: emp.full_name, role_title: emp.role_title, schedule: emp.schedule, dsr_weekday: emp.dsr_weekday, min_interval: emp.min_interval, admission: emp.admission };
   result.employer = { name: setting('employer_name', ''), city: setting('city', '') };
   result.closures = all('SELECT id, version, hash, closed_at, reopened_at, reopen_reason, ack_status, ack_at, ack_comment FROM closures WHERE employee_id = ? AND month = ? ORDER BY version', empId, month);
   result.generated_at = now;
@@ -504,7 +512,11 @@ route('GET', '/api/my/today', 'employee', async (req, res, { user }) => {
   const rows = all('SELECT * FROM punches WHERE employee_id = ? AND work_date = ? AND voided_at IS NULL ORDER BY ts', user.employee_id, wd).map(slimPunch);
   return { work_date: wd, punches: rows, next: nextKinds(user.employee_id) };
 });
-route('GET', '/api/my/month', 'employee', async (req, res, { user, query }) => buildMonth(user.employee_id, query.get('m') || C.todayLocal().slice(0, 7)));
+route('GET', '/api/my/month', 'employee', async (req, res, { user, query }) => {
+  const m = buildMonth(user.employee_id, query.get('m') || C.todayLocal().slice(0, 7));
+  delete m.values; // valores em R$ só aparecem para o empregador
+  return m;
+});
 route('GET', '/api/my/requests', 'employee', async (req, res, { user }) => all('SELECT * FROM requests WHERE employee_id = ? ORDER BY id DESC LIMIT 50', user.employee_id));
 route('POST', '/api/my/requests', 'employee', async (req, res, { user, body }) => {
   authAction(user, body, req, 'req', [body.nonce, body.action, body.work_date, body.hm, body.kind, body.punch_id, body.reason]);
@@ -540,7 +552,9 @@ route('POST', '/api/my/ack', 'employee', async (req, res, { user, body }) => {
 route('GET', '/api/closures/:id', 'any', async (req, res, { user, params }) => {
   const c = get('SELECT * FROM closures WHERE id = ?', Number(params.id));
   if (!c || (user.role === 'employee' && c.employee_id !== user.employee_id)) throw new HttpError(404, 'Fechamento não encontrado');
-  return { ...c, snapshot: JSON.parse(c.snapshot), ack_ip: user.role === 'employer' ? c.ack_ip : undefined };
+  const snapshot = JSON.parse(c.snapshot);
+  if (user.role === 'employee') delete snapshot.values;
+  return { ...c, snapshot, ack_ip: user.role === 'employer' ? c.ack_ip : undefined };
 });
 
 // ----- empregador -----
@@ -553,6 +567,12 @@ route('GET', '/api/status', 'employer', async () => {
   });
 });
 route('GET', '/api/employees', 'employer', async () => all('SELECT * FROM employees ORDER BY active DESC, name').map((e) => publicEmp({ ...e, schedule: JSON.parse(e.schedule) })));
+function moneyCents(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(String(v).replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+  if (!(n >= 0 && n < 1e6)) bad('Salário inválido');
+  return Math.round(n * 100);
+}
 function empFields(body, cur = {}) {
   const name = txt(body.name ?? cur.name, 120); if (!name) bad('Informe o nome');
   return {
@@ -566,13 +586,17 @@ function empFields(body, cur = {}) {
     admission: isDate(body.admission) ? body.admission : (body.admission === '' ? null : cur.admission ?? null),
     active: (body.active ?? cur.active ?? 1) ? 1 : 0,
     require_pin: (body.require_pin ?? cur.require_pin ?? 1) ? 1 : 0,
+    full_name: txt(body.full_name ?? cur.full_name ?? '', 160) || null,
+    salary_cents: moneyCents(body.salary ?? (cur.salary_cents != null ? cur.salary_cents / 100 : null)),
+    divisor: Math.min(240, Math.max(100, Math.round(Number(body.divisor ?? cur.divisor ?? 210)) || 210)),
+    he_pct: Math.min(200, Math.max(50, Math.round(Number(body.he_pct ?? cur.he_pct ?? 50)) || 50)),
   };
 }
 route('POST', '/api/employees', 'employer', async (req, res, { user, body }) => {
   const f = empFields(body);
   const id = tx(() => {
-    const r = run('INSERT INTO employees(name,role_title,schedule,dsr_weekday,min_interval,max_interval,night_reduction,live_in,admission,active,require_pin,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-      f.name, f.role_title, f.schedule, f.dsr_weekday, f.min_interval, f.max_interval, f.night_reduction, f.live_in, f.admission, f.active, f.require_pin, Date.now());
+    const r = run('INSERT INTO employees(name,role_title,schedule,dsr_weekday,min_interval,max_interval,night_reduction,live_in,admission,active,require_pin,full_name,salary_cents,divisor,he_pct,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      f.name, f.role_title, f.schedule, f.dsr_weekday, f.min_interval, f.max_interval, f.night_reduction, f.live_in, f.admission, f.active, f.require_pin, f.full_name, f.salary_cents, f.divisor, f.he_pct, Date.now());
     const eid = Number(r.lastInsertRowid);
     // a empregada não tem senha: entra só pelo celular pareado
     run('INSERT INTO users(username,name,pass_hash,role,employee_id,created_at) VALUES(?,?,?,?,?,?)', `empregada-${eid}`, f.name, `none$${crypto.randomBytes(16).toString('hex')}`, 'employee', eid, Date.now());
@@ -584,8 +608,8 @@ route('POST', '/api/employees', 'employer', async (req, res, { user, body }) => 
 route('PUT', '/api/employees/:id', 'employer', async (req, res, { user, body, params }) => {
   const cur = empRow(Number(params.id));
   const f = empFields(body, cur);
-  run('UPDATE employees SET name=?,role_title=?,schedule=?,dsr_weekday=?,min_interval=?,max_interval=?,night_reduction=?,live_in=?,admission=?,active=?,require_pin=? WHERE id=?',
-    f.name, f.role_title, f.schedule, f.dsr_weekday, f.min_interval, f.max_interval, f.night_reduction, f.live_in, f.admission, f.active, f.require_pin, cur.id);
+  run('UPDATE employees SET name=?,role_title=?,schedule=?,dsr_weekday=?,min_interval=?,max_interval=?,night_reduction=?,live_in=?,admission=?,active=?,require_pin=?,full_name=?,salary_cents=?,divisor=?,he_pct=? WHERE id=?',
+    f.name, f.role_title, f.schedule, f.dsr_weekday, f.min_interval, f.max_interval, f.night_reduction, f.live_in, f.admission, f.active, f.require_pin, f.full_name, f.salary_cents, f.divisor, f.he_pct, cur.id);
   run("UPDATE users SET name=?, active=? WHERE employee_id=? AND role='employee'", f.name, f.active, cur.id);
   if (!f.active) run("UPDATE devices SET revoked_at=?, revoked_reason='empregada desativada' WHERE employee_id=? AND revoked_at IS NULL", Date.now(), cur.id);
   audit(user, cur.id, 'empregada_alterada', { antes: { ...cur }, depois: f }, clientIp(req));
@@ -658,7 +682,7 @@ route('GET', '/api/holidays', 'employer', async (req, res, { query }) => {
 route('POST', '/api/holidays', 'employer', async (req, res, { user, body }) => {
   const name = txt(body.name, 120); if (!name) bad('Informe o nome do feriado');
   if (!isDate(body.date)) bad('Data inválida');
-  const treatment = ['dobro', 'banco', 'ignorar'].includes(body.treatment) ? body.treatment : 'dobro';
+  const treatment = body.ignore ? 'ignorar' : 'feriado'; // pagar ou compensar se decide no espelho
   const r = run('INSERT INTO holidays(date,md,name,treatment,created_by,created_at) VALUES(?,?,?,?,?,?)',
     body.recurring ? null : body.date, body.recurring ? body.date.slice(5) : null, name, treatment, user.id, Date.now());
   audit(user, null, 'feriado_criado', { id: Number(r.lastInsertRowid), ...body }, clientIp(req));
@@ -696,6 +720,20 @@ route('POST', '/api/marks/:id/remove', 'employer', async (req, res, { user, para
   return { ok: true };
 });
 
+route('POST', '/api/holiday-decision', 'employer', async (req, res, { user, body }) => {
+  const empId = empRow(Number(body.employee_id)).id;
+  if (!isDate(body.date)) bad('Data inválida');
+  if (!holidaysForMonth(body.date.slice(0, 7))[body.date]) bad('Essa data não é feriado');
+  assertMonthOpen(empId, body.date);
+  if (body.decision === null || body.decision === '') run('DELETE FROM holiday_decisions WHERE employee_id=? AND date=?', empId, body.date);
+  else {
+    if (!['dobro', 'compensado'].includes(body.decision)) bad('Escolha inválida');
+    run('INSERT INTO holiday_decisions(employee_id,date,decision,decided_by,decided_at) VALUES(?,?,?,?,?) ON CONFLICT(employee_id,date) DO UPDATE SET decision=excluded.decision, decided_by=excluded.decided_by, decided_at=excluded.decided_at',
+      empId, body.date, body.decision, user.id, Date.now());
+  }
+  audit(user, empId, 'feriado_decidido', { date: body.date, decision: body.decision || null }, clientIp(req));
+  return { ok: true };
+});
 route('POST', '/api/close', 'employer', async (req, res, { user, body }) => {
   const empId = empRow(Number(body.employee_id)).id;
   const month = String(body.month || '');
@@ -704,6 +742,7 @@ route('POST', '/api/close', 'employer', async (req, res, { user, body }) => {
   const pending = get("SELECT COUNT(*) AS n FROM requests WHERE employee_id=? AND status='pending' AND work_date LIKE ?", empId, `${month}-%`).n;
   if (pending) bad(`Há ${pending} pedido(s) de ajuste pendente(s) neste mês`);
   const snap = buildMonth(empId, month);
+  if (snap.totals.holidaysPending) bad(`Há ${snap.totals.holidaysPending} feriado(s) trabalhado(s) sem a escolha entre "pago em dobro" e "compensado"`);
   delete snap.closures;
   const json = JSON.stringify(snap);
   const hash = sha256(json);
@@ -735,6 +774,120 @@ route('PUT', '/api/settings', 'employer', async (req, res, { user, body }) => {
   audit(user, null, 'configuracao', body, clientIp(req));
   return { ok: true };
 });
+// ---------- documentos ----------
+function b64file(b64, maxMb = 20) {
+  const buf = Buffer.from(String(b64 || ''), 'base64');
+  if (!buf.length) bad('Arquivo vazio');
+  if (buf.length > maxMb * 1024 * 1024) bad(`Arquivo maior que ${maxMb} MB`);
+  return buf;
+}
+const activeEmps = () => all('SELECT id, name, full_name FROM employees WHERE active = 1 ORDER BY name');
+function esocialGroups(file) {
+  const parsed = D.parseEsocialPages(D.pdfPages(file));
+  return { parsed, groups: D.groupEsocial(parsed) };
+}
+route('POST', '/api/docs/esocial/preview', 'employer', async (req, res, { body }) => {
+  const buf = b64file(body.file_b64);
+  if (!D.isPdf(buf)) bad('O recibo precisa ser o PDF gerado pelo eSocial');
+  const id = D.saveTemp(buf, 'pdf');
+  let r; try { r = esocialGroups(D.tempPath(id, 'pdf')); } catch (e) { bad(`Não consegui ler o PDF: ${e.message}`); }
+  const emps = activeEmps();
+  const items = r.groups.map((g, index) => {
+    const m = D.matchEmployee(g.name, emps);
+    return { index, name: g.name, month: g.month, pages: g.pages, employee_id: m ? m.id : null };
+  });
+  return { upload_id: id, items, employees: emps, pages: r.parsed.length,
+    employer_pages: r.parsed.filter((p) => p.via === 'empregador').length,
+    unknown_pages: r.parsed.filter((p) => !p.via || !p.name).map((p) => p.page) };
+});
+route('POST', '/api/docs/esocial/save', 'employer', async (req, res, { user, body }) => {
+  const file = D.tempPath(body.upload_id, 'pdf');
+  if (!file) bad('Envio expirado. Mande o PDF de novo.');
+  const { groups } = esocialGroups(file);
+  const saved = [];
+  for (const it of Array.isArray(body.items) ? body.items : []) {
+    const g = groups[Number(it.index)]; if (!g || !it.employee_id) continue;
+    if (!g.month) bad(`Não achei a competência da via de ${g.name}`);
+    const emp = empRow(Number(it.employee_id));
+    const dest = D.uniquePath(D.employeeDir(emp, g.month), `eSocial recibo ${g.month} ${D.safeName(emp.name)}`, 'pdf');
+    D.extractPages(file, g.pages, dest);
+    saved.push(D.rel(dest));
+    audit(user, emp.id, 'documento_salvo', { tipo: 'esocial', arquivo: D.rel(dest), paginas: g.pages }, clientIp(req));
+  }
+  fs.rmSync(file, { force: true });
+  return { ok: true, saved };
+});
+const PIX_TYPES = { salario: 'salário', ferias: 'férias', '13-1': '13º 1ª parcela', '13-2': '13º 2ª parcela', rescisao: 'rescisão', adiantamento: 'adiantamento' };
+route('POST', '/api/docs/upload', 'employer', async (req, res, { user, body }) => {
+  const emp = empRow(Number(body.employee_id));
+  const month = String(body.month || '');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) bad('Competência inválida');
+  const buf = b64file(body.file_b64);
+  const ext = D.fileKind(buf);
+  if (!ext) bad('Envie PDF, JPG, PNG ou HEIC');
+  const label = body.kind === 'outro' ? D.safeName(txt(body.label, 60)) : PIX_TYPES[body.kind];
+  if (!label) bad('Escolha o tipo do pagamento');
+  const dest = D.uniquePath(D.employeeDir(emp, month), `Pix ${label} ${month} ${D.safeName(emp.name)}`, ext);
+  fs.writeFileSync(dest, buf);
+  audit(user, emp.id, 'documento_salvo', { tipo: 'pix', arquivo: D.rel(dest) }, clientIp(req));
+  return { ok: true, saved: D.rel(dest) };
+});
+route('GET', '/api/docs/list', 'employer', async (req, res, { query }) => D.listDocs(empRow(Number(query.get('employee')))));
+route('GET', '/api/docs/download', 'employer', async (req, res, { query }) => {
+  const f = D.resolveDoc(query.get('path'));
+  if (!f) throw new HttpError(404, 'Arquivo não encontrado');
+  const name = path.basename(f);
+  const type = { '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.png': 'image/png', '.heic': 'image/heic' }[path.extname(f).toLowerCase()] || 'application/octet-stream';
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Content-Disposition': `inline; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}` });
+  fs.createReadStream(f).pipe(res);
+  return null;
+});
+
+// ---------- importação temporária do Doméstica App ----------
+function domesticaPreview(file, empId, month) {
+  const text = D.pdfPages(file).join('\n');
+  const { days, problems } = D.parseDomestica(text, month);
+  const today = C.todayLocal();
+  const out = days.map((d) => {
+    const n = get('SELECT COUNT(*) AS n FROM punches WHERE employee_id = ? AND work_date = ? AND voided_at IS NULL', empId, d.date).n;
+    const skip = d.date > today ? 'data futura' : n ? `já tem ${n} marcação(ões) no app novo` : d.punches.length % 2 ? 'número ímpar de batidas' : null;
+    return { ...d, skip };
+  });
+  return { days: out, problems };
+}
+route('POST', '/api/import/domestica/preview', 'employer', async (req, res, { body }) => {
+  const emp = empRow(Number(body.employee_id));
+  const month = String(body.month || '');
+  if (!/^\d{4}-\d{2}$/.test(month)) bad('Mês inválido');
+  const buf = b64file(body.file_b64);
+  if (!D.isPdf(buf)) bad('Envie o espelho em PDF');
+  const id = D.saveTemp(buf, 'pdf');
+  let r; try { r = domesticaPreview(D.tempPath(id, 'pdf'), emp.id, month); } catch (e) { bad(`Não consegui ler o PDF: ${e.message}`); }
+  return { upload_id: id, ...r };
+});
+route('POST', '/api/import/domestica/save', 'employer', async (req, res, { user, body }) => {
+  const emp = empRow(Number(body.employee_id));
+  const month = String(body.month || '');
+  const file = D.tempPath(body.upload_id, 'pdf');
+  if (!file) bad('Envio expirado. Mande o PDF de novo.');
+  const { days } = domesticaPreview(file, emp.id, month);
+  let count = 0, nd = 0;
+  tx(() => {
+    for (const d of days) {
+      if (d.skip) continue;
+      for (const p of d.punches) {
+        const ts = C.fromLocal(p.next_day ? C.addDays(d.date, 1) : d.date, p.hm);
+        insertPunch({ empId: emp.id, ts, kind: p.kind, source: 'importado', user, req, reason: 'Importado do espelho do Doméstica App', workDate: d.date });
+        count++;
+      }
+      nd++;
+    }
+  });
+  fs.rmSync(file, { force: true });
+  audit(user, emp.id, 'importacao_domestica', { month, dias: nd, marcacoes: count }, clientIp(req));
+  return { ok: true, days: nd, punches: count };
+});
+
 route('GET', '/api/health', null, async () => ({ ok: true, time: Date.now() }));
 
 // ---------- estáticos ----------
@@ -775,8 +928,9 @@ const server = http.createServer(async (req, res) => {
     if (r.role && !user) return send(res, 401, { error: 'Faça login' });
     if (r.role && r.role !== 'any' && user.role !== r.role) return send(res, 403, { error: 'Sem permissão' });
     if (user && user.role === 'employer' && !(await adminContext(req))) return send(res, 403, { error: ADMIN_DENIED });
-    const body = req.method === 'GET' ? {} : await readJson(req);
+    const body = req.method === 'GET' ? {} : await readJson(req, /^\/api\/(docs|import)\//.test(pathname) ? 32 * 1024 * 1024 : 256 * 1024);
     const out = await r.fn(req, res, { user, body, query: url.searchParams, params: pathname.match(r.re).groups || {} });
+    if (out === null) return; // a rota já respondeu (download)
     if (Array.isArray(out) && typeof out[0] === 'number') return send(res, out[0], out[1], out[2]);
     return send(res, 200, out);
   } catch (e) {

@@ -18,6 +18,7 @@ services:
       - ADMIN_LOCAL_NETS=192.168.0.0/24 # troque pela faixa da sua rede
     volumes:
       - ./data:/data
+      - ./documentos:/docs              # recibos e comprovantes, uma pasta por empregada/ano/mês
     restart: unless-stopped
     # Sem "ports": o acesso de fora é só pelo cloudflared (http://ponto:8080), que
     # precisa estar na mesma rede Docker. Para testar direto na rede de casa,
