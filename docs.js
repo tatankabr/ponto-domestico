@@ -35,7 +35,11 @@ function fileKind(buf) {
 }
 
 // ---------- eSocial ----------
+// 13º salário: "Competência  Décimo Terceiro - 2026" -> fica na pasta de dezembro.
+const thirteenthYear = (t) => { const m = /Compet[eêÊE]ncia\s+D[eéÉE]cimo\s+Terceiro\D{0,5}(\d{4})/i.exec(t); return m ? m[1] : null; };
 function monthFromText(t) {
+  const y13 = thirteenthYear(t);
+  if (y13) return `${y13}-12`;
   const m = /Compet[eêÊE]ncia\s+([A-Za-zçÇãÃ]+)\s*\/\s*(\d{4})/i.exec(t) || /Compet[eêÊE]ncia\s+(\d{2})\s*\/\s*(\d{4})/i.exec(t);
   if (!m) return null;
   let mo = Number(m[1]);
@@ -60,6 +64,7 @@ function parseEsocialPages(pages) {
     page: i + 1,
     via: /VIA DO EMPREGADOR/i.test(t) ? 'empregador' : /VIA DO EMPREGAD[OA]/i.test(t) ? 'empregado' : null,
     month: monthFromText(t),
+    kind: thirteenthYear(t) ? '13' : 'mensal',
     name: employeeNameFromText(t),
   }));
 }
@@ -69,8 +74,8 @@ function groupEsocial(parsed) {
   for (const p of parsed) {
     if (p.via !== 'empregado' || !p.name) continue;
     const last = out[out.length - 1];
-    if (last && last.name === p.name && last.month === p.month && last.pages[last.pages.length - 1] === p.page - 1) last.pages.push(p.page);
-    else out.push({ name: p.name, month: p.month, pages: [p.page] });
+    if (last && last.name === p.name && last.month === p.month && last.kind === p.kind && last.pages[last.pages.length - 1] === p.page - 1) last.pages.push(p.page);
+    else out.push({ name: p.name, month: p.month, kind: p.kind, pages: [p.page] });
   }
   return out;
 }

@@ -54,3 +54,8 @@ test('espelho do Doméstica App', () => {
   assert.deepEqual(r.days[2].punches.map((p) => p.next_day), [false, false, false, true]);
   assert.equal(r.problems.length, 0);
 });
+test('eSocial: recibo do 13º vai para dezembro, separado do mensal', () => {
+  const parsed = D.parseEsocialPages([page('EMPREGADO', 'MARIA DA SILVA', 'Décimo Terceiro - 2026'), page('EMPREGADOR', 'MARIA DA SILVA', 'Décimo Terceiro - 2026'), page('EMPREGADO', 'MARIA DA SILVA', 'Dezembro/2026')]);
+  assert.deepEqual(parsed.map((p) => [p.month, p.kind]), [['2026-12', '13'], ['2026-12', '13'], ['2026-12', 'mensal']]);
+  assert.deepEqual(D.groupEsocial(parsed).map((g) => [g.kind, g.pages]), [['13', [1]], ['mensal', [3]]]);
+});
