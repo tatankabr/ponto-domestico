@@ -297,7 +297,11 @@ function holidaysWithDecisions(empId, month) {
 function buildMonth(empId, month, { now = Date.now() } = {}) {
   if (!/^\d{4}-\d{2}$/.test(month)) bad('Mês inválido');
   const emp = empRow(empId);
-  if (!emp.admission) emp.admission = C.toLocal(emp.created_at).date; // sem admissão: conta a partir do cadastro
+  if (!emp.admission) { // sem admissão: conta a partir do cadastro ou da primeira marcação (ex.: importada), o que vier antes
+    const first = get('SELECT MIN(work_date) AS d FROM punches WHERE employee_id = ? AND voided_at IS NULL', empId).d;
+    const created = C.toLocal(emp.created_at).date;
+    emp.admission = first && first < created ? first : created;
+  }
   const rows = punchesForMonth(empId, month, { includeVoided: true });
   const valid = rows.filter((p) => !p.voided_at);
   const byDate = {};
@@ -853,12 +857,13 @@ route('GET', '/api/my/docs/download', 'employee', async (req, res, { user, query
 
 // ---------- importação temporária do Doméstica App ----------
 function domesticaPreview(file, empId, month) {
+  const emp = empRow(empId);
   const text = D.pdfPages(file).join('\n');
   const { days, problems } = D.parseDomestica(text, month);
   const today = C.todayLocal();
   const out = days.map((d) => {
     const n = get('SELECT COUNT(*) AS n FROM punches WHERE employee_id = ? AND work_date = ? AND voided_at IS NULL', empId, d.date).n;
-    const skip = d.date > today ? 'data futura' : n ? `já tem ${n} marcação(ões) no app novo` : d.punches.length % 2 ? 'número ímpar de batidas' : null;
+    const skip = d.date > today ? 'data futura' : emp.admission && d.date < emp.admission ? `antes da admissão (${emp.admission.split('-').reverse().join('/')})` : n ? `já tem ${n} marcação(ões) no app novo` : d.punches.length % 2 ? 'número ímpar de batidas' : null;
     return { ...d, skip };
   });
   return { days: out, problems };
