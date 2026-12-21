@@ -833,14 +833,22 @@ route('POST', '/api/docs/upload', 'employer', async (req, res, { user, body }) =
   return { ok: true, saved: D.rel(dest) };
 });
 route('GET', '/api/docs/list', 'employer', async (req, res, { query }) => D.listDocs(empRow(Number(query.get('employee')))));
-route('GET', '/api/docs/download', 'employer', async (req, res, { query }) => {
-  const f = D.resolveDoc(query.get('path'));
+function sendDoc(res, f) {
   if (!f) throw new HttpError(404, 'Arquivo não encontrado');
   const name = path.basename(f);
   const type = { '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.png': 'image/png', '.heic': 'image/heic' }[path.extname(f).toLowerCase()] || 'application/octet-stream';
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Content-Disposition': `inline; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}` });
   fs.createReadStream(f).pipe(res);
   return null;
+}
+route('GET', '/api/docs/download', 'employer', async (req, res, { query }) => sendDoc(res, D.resolveDoc(query.get('path'))));
+// Empregada: só a própria pasta (a da outra dá 404, como se não existisse).
+route('GET', '/api/my/docs', 'employee', async (req, res, { user }) => D.listDocs(empRow(user.employee_id)));
+route('GET', '/api/my/docs/download', 'employee', async (req, res, { user, query }) => {
+  const emp = empRow(user.employee_id);
+  const f = D.resolveDoc(query.get('path'), emp);
+  if (f) audit(user, emp.id, 'documento_aberto', { arquivo: D.rel(f) }, clientIp(req));
+  return sendDoc(res, f);
 });
 
 // ---------- importação temporária do Doméstica App ----------

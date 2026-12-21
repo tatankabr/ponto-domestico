@@ -113,7 +113,12 @@ de atualização (Watchtower, script etc.). Os dados ficam fora da imagem.
 
 ## Documentos
 
-Aba **Documentos** (só o empregador):
+Aba **Documentos**. O empregador envia e vê tudo. Cada empregada tem a própria aba
+**Documentos** no celular e vê só os arquivos da pasta dela (a pasta é a do nome
+curto do cadastro; se trocar o nome, renomeie a pasta também). Cada vez que ela abre
+um arquivo fica registrado no Histórico.
+
+Envio (empregador):
 
 - **Recibo do eSocial:** mande o PDF do mês com todas as empregadas. O app lê o
   texto, pega só a "via do empregado" de cada uma e salva em
