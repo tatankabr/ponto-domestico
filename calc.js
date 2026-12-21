@@ -72,7 +72,7 @@ function nationalHolidays(y) {
     [`${y}-12-25`, 'Natal'],
   ];
   if (y >= 2024) list.push([`${y}-11-20`, 'Dia Nacional de Zumbi e da Consciência Negra']); // Lei 14.759/2023
-  return list.map(([date, name]) => ({ date, name, national: true, treatment: 'dobro' }));
+  return list.map(([date, name]) => ({ date, name, national: true }));
 }
 
 // ---------- Cálculo do dia ----------
@@ -93,7 +93,7 @@ function nightMinutes(start, end) {
 
 // punches: [{ts, kind, ...}] válidos do dia de trabalho, em qualquer ordem
 // emp: { schedule:[7], dsr_weekday, min_interval, max_interval, night_reduction }
-// holiday: {name, treatment} | null ; mark: {type, note} | null
+// holiday: {name, decision?: 'dobro'|'compensado'} | null ; mark: {type, note} | null
 function calcDay({ date, punches, emp, holiday, mark, prevLastOutTs }) {
   const wd = weekday(date);
   const sorted = [...punches].sort((a, b) => a.ts - b.ts);
@@ -102,7 +102,9 @@ function calcDay({ date, punches, emp, holiday, mark, prevLastOutTs }) {
 
   let expected = Number(emp.schedule[wd] || 0);
   const isDsr = wd === Number(emp.dsr_weekday ?? 0);
-  if (holiday) expected = 0;
+  // Feriado: sem trabalho, previsto zero. Trabalhado e "compensado" (folga dada em outro dia):
+  // conta como dia normal. Trabalhado sem decisão: fica pendente e bloqueia o fechamento.
+  if (holiday && holiday.decision !== 'compensado') expected = 0;
   if (mark && mark.type !== 'falta') expected = 0;
 
   const pairs = [];
@@ -136,16 +138,16 @@ function calcDay({ date, punches, emp, holiday, mark, prevLastOutTs }) {
   if (!sorted.length && expected > 0 && !mark) alerts.push('Dia útil sem marcação');
   if (mark && mark.type === 'falta' && real > 0) alerts.push('Dia marcado como falta, mas há batidas');
 
-  // 100%: trabalho em feriado (tratamento "dobro") ou no dia de repouso semanal
-  let he100 = 0, saldo = 0;
-  const dobro = (holiday && holiday.treatment !== 'banco') || (isDsr && !holiday && expected === 0);
-  if (dobro) he100 = worked;
+  // 100%: feriado trabalhado e pago em dobro, ou trabalho no dia de repouso semanal
+  let he100 = 0, saldo = 0, holidayPending = false;
+  if (holiday && worked > 0 && !holiday.decision) { holidayPending = true; alerts.push('Feriado trabalhado: escolha "pago em dobro" ou "compensado"'); }
+  else if ((holiday && holiday.decision === 'dobro') || (isDsr && !holiday && expected === 0)) he100 = worked;
   else saldo = worked - expected;
 
   return {
     date, weekday: wd, punches: sorted, pairs, odd,
     real, night, nightBonus, worked, expected, saldo, he100, intervalTotal, suppressed,
-    holiday: holiday || null, mark: mark || null, isDsr, alerts,
+    holiday: holiday || null, mark: mark || null, isDsr, alerts, holidayPending,
     lastOutTs: !odd && sorted.length ? sorted[sorted.length - 1].ts : null,
   };
 }
@@ -167,7 +169,7 @@ function calcMonth({ month, emp, punchesByDate, holidaysByDate, marksByDate, pre
     }
     days.push(d);
   }
-  const t = { real: 0, worked: 0, expected: 0, saldo: 0, he100: 0, night: 0, nightBonus: 0, suppressed: 0, positives: 0, negatives: 0, faltas: 0, alerts: 0 };
+  const t = { real: 0, worked: 0, expected: 0, saldo: 0, he100: 0, night: 0, nightBonus: 0, suppressed: 0, positives: 0, negatives: 0, faltas: 0, alerts: 0, holidaysPending: 0 };
   for (const d of days) {
     if (d.future || d.inProgress) continue;
     t.real += d.real; t.worked += d.worked; t.expected += d.expected; t.saldo += d.saldo; t.he100 += d.he100;
@@ -175,13 +177,40 @@ function calcMonth({ month, emp, punchesByDate, holidaysByDate, marksByDate, pre
     if (d.saldo > 0) t.positives += d.saldo; else t.negatives += d.saldo;
     if (d.mark && d.mark.type === 'falta') t.faltas++;
     t.alerts += d.alerts.length;
+    if (d.holidayPending) t.holidaysPending++;
   }
   t.nightReduced = t.night + t.nightBonus; // horas noturnas já computadas como reduzidas (base do adicional de 20%)
   t.he50 = Math.max(0, t.saldo);
   t.negativeBalance = Math.min(0, t.saldo);
   t.discount = negativePolicy === 'descontar' ? -t.negativeBalance : 0;
   t.negativePolicy = negativePolicy;
-  return { month, days, totals: t };
+  const values = calcValues({ month, emp, totals: t, holidaysByDate });
+  return { month, days, totals: t, values };
+}
+
+// Valores em R$ (só quando o salário está cadastrado).
+// Salário-hora = salário ÷ divisor (210 para 42 h semanais). Extras com o adicional do contrato (50% padrão).
+// Reflexo no DSR = valor das extras a 50% ÷ dias úteis do mês × (dias de repouso + feriados do mês).
+function calcValues({ month, emp, totals: t, holidaysByDate }) {
+  const salary = Number(emp.salary_cents || 0) / 100;
+  if (!salary) return null;
+  const divisor = Number(emp.divisor || 210);
+  const pct = Number(emp.he_pct ?? 50);
+  const hourly = salary / divisor;
+  const dsrWd = Number(emp.dsr_weekday ?? 0);
+  let rest = 0;
+  const days = monthDays(month);
+  for (const d of days) if (weekday(d) === dsrWd || holidaysByDate[d]) rest++;
+  const workdays = days.length - rest;
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const he50 = r2((t.he50 / 60) * hourly * (1 + pct / 100));
+  const he100 = r2((t.he100 / 60) * hourly * 2);
+  const dsr = workdays > 0 ? r2((he50 / workdays) * rest) : 0;
+  const night = r2((t.nightReduced / 60) * hourly * 0.2);
+  const interval = r2((t.suppressed / 60) * hourly * 1.5);
+  const discount = r2((t.discount / 60) * hourly);
+  return { salary, divisor, pct, hourly: r2(hourly), workdays, rest, he50, he100, dsr, night, interval, discount,
+    total: r2(he50 + he100 + dsr + night + interval - discount) };
 }
 
 function fmtMin(m) {
@@ -190,4 +219,4 @@ function fmtMin(m) {
   return `${s}${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
 
-module.exports = { TZ, toLocal, fromLocal, todayLocal, addDays, weekday, daysBetween, monthDays, easter, nationalHolidays, calcDay, calcMonth, nightMinutes, fmtMin, ABSENCE_TYPES };
+module.exports = { TZ, toLocal, fromLocal, todayLocal, addDays, weekday, daysBetween, monthDays, easter, nationalHolidays, calcDay, calcMonth, calcValues, nightMinutes, fmtMin, ABSENCE_TYPES };

@@ -56,10 +56,16 @@ test('domingo e feriado trabalhados vão para 100%; sábado vai para o banco', (
   assert.equal(dom.he100, 240); assert.equal(dom.saldo, 0);
   const sab = C.calcDay({ date: '2026-11-07', punches: P('2026-11-07', '08:00', '12:00'), emp });
   assert.equal(sab.he100, 0); assert.equal(sab.saldo, 240);
-  const fer = C.calcDay({ date: '2026-11-20', punches: P('2026-11-20', '08:00', '12:00'), emp, holiday: { name: 'X', treatment: 'dobro' } });
+  const fer = C.calcDay({ date: '2026-11-20', punches: P('2026-11-20', '08:00', '12:00'), emp, holiday: { name: 'X', decision: 'dobro' } });
   assert.equal(fer.he100, 240); assert.equal(fer.expected, 0);
-  const ferBanco = C.calcDay({ date: '2026-11-20', punches: P('2026-11-20', '08:00', '12:00'), emp, holiday: { name: 'X', treatment: 'banco' } });
-  assert.equal(ferBanco.saldo, 240);
+  // compensado: vira dia normal (previsto da sexta = 6h)
+  const comp = C.calcDay({ date: '2026-11-20', punches: P('2026-11-20', '08:00', '12:00'), emp, holiday: { name: 'X', decision: 'compensado' } });
+  assert.equal(comp.he100, 0); assert.equal(comp.saldo, 240 - 360);
+  // sem decisão: pendente, fora dos totais
+  const pend = C.calcDay({ date: '2026-11-20', punches: P('2026-11-20', '08:00', '12:00'), emp, holiday: { name: 'X' } });
+  assert.ok(pend.holidayPending); assert.equal(pend.he100 + pend.saldo, 0);
+  // feriado sem trabalho: não precisa de decisão
+  assert.ok(!C.calcDay({ date: '2026-11-20', punches: [], emp, holiday: { name: 'X' } }).holidayPending);
 });
 
 test('ocorrências zeram o previsto, exceto falta', () => {
@@ -93,4 +99,20 @@ test('dia de hoje sem saída fica fora dos totais', () => {
   assert.equal(m.totals.saldo, 0);
   assert.ok(m.days[2].inProgress);
   assert.deepEqual(m.days[2].alerts, []);
+});
+
+test('valores: divisor 210, extras a 50% e reflexo no DSR', () => {
+  // novembro/2026: 30 dias, 5 domingos + feriados de 02/11 (seg), 15/11 (dom) e 20/11 (sex)
+  const hol = { '2026-11-02': { name: 'Finados' }, '2026-11-15': { name: 'República' }, '2026-11-20': { name: 'Consciência Negra' } };
+  const v = C.calcValues({ month: '2026-11', emp: { salary_cents: 210000, divisor: 210, he_pct: 50, dsr_weekday: 0 }, totals: { he50: 600, he100: 120, nightReduced: 0, suppressed: 0, discount: 0 }, holidaysByDate: hol });
+  assert.equal(v.hourly, 10);
+  assert.equal(v.rest, 7); assert.equal(v.workdays, 23); // 5 domingos + 2 feriados fora do domingo
+  assert.equal(v.he50, 150);     // 10 h × 10 × 1,5
+  assert.equal(v.he100, 40);     // 2 h × 10 × 2
+  assert.equal(v.dsr, Math.round(150 / 23 * 7 * 100) / 100);
+  // exemplo do pedido: mês de 30 dias com 4 repousos -> ÷ 26 × 4
+  const v2 = C.calcValues({ month: '2026-09', emp: { salary_cents: 210000, divisor: 210, he_pct: 50, dsr_weekday: 3 }, totals: { he50: 600, he100: 0, nightReduced: 0, suppressed: 0, discount: 0 }, holidaysByDate: {} });
+  assert.equal(v2.rest + v2.workdays, 30);
+  assert.equal(v2.dsr, Math.round(150 / v2.workdays * v2.rest * 100) / 100);
+  assert.equal(C.calcValues({ month: '2026-11', emp: {}, totals: {}, holidaysByDate: {} }), null);
 });

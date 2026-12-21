@@ -9,7 +9,8 @@ Cloudflare Tunnel para o acesso externo com HTTPS (sem HTTPS a digital não func
 
 ```bash
 sudo mkdir -p /srv/ponto/data
-sudo chown 1000:1000 /srv/ponto/data   # o mesmo UID/GID de "user:" no compose
+sudo mkdir -p /srv/ponto/documentos
+sudo chown 1000:1000 /srv/ponto/data /srv/ponto/documentos   # o mesmo UID/GID de "user:" no compose
 ```
 
 A imagem `ghcr.io/tatankabr/ponto-domestico:latest` é pública e é gerada pelo
@@ -110,13 +111,47 @@ Cada alteração na `main` gera uma imagem nova em ~2 min. No NAS ela só entra 
 `docker compose pull ponto && docker compose up -d ponto`, ou pela sua rotina
 de atualização (Watchtower, script etc.). Os dados ficam fora da imagem.
 
+## Documentos
+
+Aba **Documentos** (só o empregador):
+
+- **Recibo do eSocial:** mande o PDF do mês com todas as empregadas. O app lê o
+  texto, pega só a "via do empregado" de cada uma e salva em
+  `documentos/<empregada>/<ano>/<mês>/eSocial recibo AAAA-MM <empregada>.pdf`.
+  Para casar o nome do recibo com a empregada, preencha no cadastro o
+  "nome completo, como no eSocial" (sem ele, o app tenta pelas palavras do nome curto).
+  Antes de salvar, ele mostra quem achou e deixa trocar.
+- **Comprovantes de Pix:** escolha empregada, tipo (salário, férias, 13º...) e
+  competência; o arquivo vira `Pix salário AAAA-MM <empregada>.pdf` (ou .jpg/.png).
+  Nada é sobrescrito: um segundo arquivo igual ganha " (2)".
+- A pasta `documentos` pode ser sincronizada (Syncthing, OneDrive etc.).
+- **Importar do Doméstica App (temporário):** para quem migra no meio do mês.
+  Mande o espelho em PDF de uma empregada; o app mostra os dias e importa só os
+  que ainda não têm marcação no app novo, marcados com ⁱ.
+
+## Salário e valores
+
+No cadastro: salário, divisor (210 para 42 h semanais; 220 para 44 h) e
+adicional de hora extra (50% salvo contrato). O espelho do empregador mostra
+salário-hora, extras, **reflexo no DSR** (extras ÷ dias úteis do mês × domingos e
+feriados do mês), repouso/feriado trabalhado em dobro, adicional noturno e
+intervalo não concedido. A empregada não vê os valores.
+
+## Feriados trabalhados
+
+O cadastro do feriado não define pagamento. Se ela trabalhar num feriado, o
+espelho pede a escolha **pago em dobro** (horas a 100%) ou **compensado** (o dia
+conta como dia normal; lance a folga compensatória no dia em que ela folgar).
+Enquanto houver feriado trabalhado sem escolha, essas horas ficam fora dos
+totais e o mês não fecha.
+
 ## Regras de cálculo (resumo)
 
 - **Saldo do dia** = trabalhado − previsto. O banco é compensado dentro do mês:
   saldo positivo no fim do mês = horas extras a 50%; negativo é desconsiderado
   (ou descontado, se você mudar na Conta). Nada passa para o mês seguinte.
 - **100%**: trabalho no repouso semanal (domingo, configurável) e em feriado
-  marcado como "dobro". Sábado na 5x2 entra no banco (50%).
+  marcado como "pago em dobro". Sábado na 5x2 entra no banco (50%).
 - **Noturno**: 22h às 5h, com hora reduzida de 52min30s; o espelho mostra as
   horas já reduzidas para o adicional de 20%.
 - **Intervalo**: acima de 6h exige o mínimo configurado (60 min, ou 30 com acordo

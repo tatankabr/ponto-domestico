@@ -50,7 +50,7 @@ async function api(method, url, body) {
   let data = null;
   try { data = await r.json(); } catch { /* sem corpo */ }
   if (r.status === 401 && url !== '/api/login') { S.user = null; render(); throw new Error('Sessão expirada'); }
-  if (!r.ok) throw new Error((data && data.error) || `Erro ${r.status}`);
+  if (!r.ok) { const e = new Error((data && data.error) || `Erro ${r.status}`); e.status = r.status; throw e; }
   return data;
 }
 
@@ -85,7 +85,7 @@ function render() {
   const app = $('#app');
   if (!S.user) { app.innerHTML = loginView().s; return; }
   const tabs = S.user.role === 'employer'
-    ? [['hoje', 'Hoje'], ['espelho', 'Espelho'], ['pedidos', 'Pedidos'], ['feriados', 'Feriados'], ['equipe', 'Empregadas'], ['historico', 'Histórico'], ['conta', 'Conta']]
+    ? [['hoje', 'Hoje'], ['espelho', 'Espelho'], ['pedidos', 'Pedidos'], ['feriados', 'Feriados'], ['equipe', 'Empregadas'], ['docs', 'Documentos'], ['historico', 'Histórico'], ['conta', 'Conta']]
     : [['ponto', 'Ponto'], ['espelho', 'Meu espelho'], ['ajustes', 'Ajustes'], ['conta', 'Conta']];
   if (!S.tab || !tabs.some((t) => t[0] === S.tab)) S.tab = tabs[0][0];
   app.innerHTML = html`
@@ -236,6 +236,8 @@ function askPunch(kind) {
   </form>`.s;
   const pin = $('#confirm input[name=pin]'); if (pin && !bioOn()) pin.focus();
 }
+// Sem rede, ou servidor fora do ar (502-504 e 52x do Cloudflare durante atualização/reinício).
+const isOffline = (e) => /fetch|Network|Load failed/i.test(e.message) || (e.status >= 502 && e.status <= 504) || (e.status >= 520 && e.status <= 530);
 async function doPunch(kind, pin) {
   const item = { clientId: newId(), kind, clientTs: Math.round(serverNow()), pin: pin || undefined };
   if (needPin()) {
@@ -246,7 +248,7 @@ async function doPunch(kind, pin) {
     $('#confirm').innerHTML = '';
     toast(`${KIND_SHORT[kind]} registrada às ${r.hm}`);
   } catch (e) {
-    if (/fetch|Network|Load failed/i.test(e.message)) {
+    if (isOffline(e)) {
       setQueue([...queue(), item]);
       toast('Sem conexão: marcação guardada no celular, será enviada depois');
     } else { toast(e.message, true); return; } // PIN errado: mantém o formulário aberto
@@ -258,22 +260,29 @@ async function flushQueue() {
   const rest = [];
   for (const p of q) {
     try { await api('POST', '/api/punch', { kind: p.kind, clientId: p.clientId, clientTs: p.clientTs, offline: true, pin: p.pin, bio: p.bio }); }
-    catch (e) { if (/fetch|Network|Load failed/i.test(e.message)) rest.push(p); else toast(`Marcação offline recusada: ${e.message}`, true); }
+    catch (e) { if (isOffline(e)) rest.push(p); else toast(`Marcação offline recusada: ${e.message}`, true); }
   }
   setQueue(rest);
   if (rest.length < q.length) { toast('Marcações offline enviadas'); if (S.tab === 'ponto') loadTab(); }
 }
 
 // ---------- espelho (compartilhado) ----------
+const HOL_DEC = { dobro: 'pago em dobro', compensado: 'compensado' };
+const money = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+function holidayChoice(d, editable) {
+  if (!editable || !d.holiday || !(d.worked > 0)) return '';
+  const opt = (k, l) => html`<button class="chip ${d.holiday.decision === k ? 'on' : ''}" data-action="hol-dec" data-date="${d.date}" data-dec="${k}">${l}</button>`;
+  return html`<span class="holdec">${opt('dobro', 'Pago em dobro')}${opt('compensado', 'Compensado')}</span>`;
+}
 function dayLabel(d) {
   const bits = [];
-  if (d.holiday) bits.push(`Feriado: ${d.holiday.name}${d.holiday.treatment === 'banco' ? ' (compensável)' : ''}`);
+  if (d.holiday) bits.push(`Feriado: ${d.holiday.name}${d.holiday.decision ? ` (${HOL_DEC[d.holiday.decision]})` : ''}`);
   if (d.mark) bits.push(MARKS[d.mark.type] + (d.mark.note ? `: ${d.mark.note}` : ''));
   return bits.join(' · ');
 }
 function punchCell(p, editable) {
   if (!p) return html`<td class="t">--:--</td>`;
-  const mark = p.source === 'ajuste' ? '*' : p.source === 'offline' ? '°' : '';
+  const mark = p.source === 'ajuste' ? '*' : p.source === 'offline' ? '°' : p.source === 'importado' ? 'ⁱ' : '';
   const dayShift = p.date !== p.work_date ? '+1' : '';
   return html`<td class="t ${p.source}">${editable ? html`<button class="cell" data-action="edit-punch" data-id="${p.id}">${p.hm}${dayShift}${mark}</button>` : html`${p.hm}${dayShift}${mark}`}</td>`;
 }
@@ -296,7 +305,7 @@ function espelhoTable(M, { editable = false } = {}) {
         ${d.inProgress ? html`<td colspan="3" class="muted">em andamento</td>` : html`<td>${d.future ? '' : fmtMin(d.worked)}</td><td>${d.future ? '' : fmtMin(d.expected)}</td>
         <td class="${d.saldo > 0 ? 'pos' : d.saldo < 0 ? 'neg' : ''}">${d.future ? '' : fmtMin(d.saldo)}</td>`}
         <td>${d.he100 ? fmtMin(d.he100) : ''}</td><td>${d.night ? fmtMin(d.night + d.nightBonus) : ''}</td>
-      </tr>${lbl || (d.alerts && d.alerts.length) ? html`<tr class="note ${cls}"><td></td><td colspan="${maxPairs * 2 + 5}">${lbl ? html`<span class="lbl">${lbl}</span>` : ''}${(d.alerts || []).map((a) => html`<span class="alert">⚠ ${a}</span>`)}</td></tr>` : ''}`;
+      </tr>${lbl || (d.alerts && d.alerts.length) ? html`<tr class="note ${cls}"><td></td><td colspan="${maxPairs * 2 + 5}">${lbl ? html`<span class="lbl">${lbl}</span>` : ''}${holidayChoice(d, editable)}${(d.alerts || []).map((a) => html`<span class="alert">⚠ ${a}</span>`)}</td></tr>` : ''}`;
     })}</tbody>
   </table></div>
   <div class="totals card">
@@ -311,11 +320,31 @@ function espelhoTable(M, { editable = false } = {}) {
       <dt>Intervalo não concedido (indenizar a 50%)</dt><dd>${fmtMin(t.suppressed)}</dd>
       ${t.negativeBalance < 0 ? html`<dt>Saldo negativo</dt><dd>${fmtMin(t.negativeBalance)} ${t.negativePolicy === 'descontar' ? '(descontado)' : '(desconsiderado)'}</dd>` : ''}
       <dt>Faltas</dt><dd>${t.faltas}</dd>
+      ${t.holidaysPending ? html`<dt class="neg">Feriados trabalhados sem decisão</dt><dd class="neg">${t.holidaysPending}</dd>` : ''}
     </dl>
-    <p class="muted small">* marcação lançada por ajuste · ° registrada sem internet · +1 após a meia-noite. Saldo = trabalhado − previsto, compensado dentro do mês.</p>
+    ${t.holidaysPending ? html`<p class="warn small">Escolha "pago em dobro" ou "compensado" em cada feriado trabalhado. Enquanto isso, as horas desses dias ficam fora dos totais e o mês não pode ser fechado.</p>` : ''}
+    <p class="muted small">* lançada por ajuste · ° registrada sem internet · ⁱ importada do Doméstica App · +1 após a meia-noite. Saldo = trabalhado − previsto, compensado dentro do mês.</p>
   </div>
+  ${M.values ? valuesBox(M.values) : ''}
   ${M.voided && M.voided.length ? html`<details class="card"><summary>Marcações anuladas (${M.voided.length})</summary><ul class="plist small">
     ${M.voided.map((p) => html`<li>${ddmm(p.work_date)} ${p.hm} ${KIND_SHORT[p.kind]}: ${p.void_reason}</li>`)}</ul></details>` : ''}`;
+}
+function valuesBox(v) {
+  return html`<div class="totals card values">
+    <h3>Valores do mês</h3>
+    <dl>
+      <dt>Salário · divisor ${v.divisor}</dt><dd>${money(v.salary)}</dd>
+      <dt>Salário-hora</dt><dd>${money(v.hourly)}</dd>
+      <dt>Horas extras (${v.pct}%)</dt><dd>${money(v.he50)}</dd>
+      <dt>Reflexo no DSR (÷ ${v.workdays} dias úteis × ${v.rest} domingos e feriados)</dt><dd>${money(v.dsr)}</dd>
+      <dt>Repouso e feriado trabalhados (dobro)</dt><dd>${money(v.he100)}</dd>
+      ${v.night ? html`<dt>Adicional noturno (20%)</dt><dd>${money(v.night)}</dd>` : ''}
+      ${v.interval ? html`<dt>Intervalo não concedido (+50%)</dt><dd>${money(v.interval)}</dd>` : ''}
+      ${v.discount ? html`<dt>Desconto de saldo negativo</dt><dd class="neg">−${money(v.discount)}</dd>` : ''}
+      <dt><b>Total a acrescentar ao salário</b></dt><dd><b>${money(v.total)}</b></dd>
+    </dl>
+    <p class="muted small">Reflexo no DSR calculado sobre as extras a ${v.pct}%. Valores de conferência; o recibo oficial é o do eSocial.</p>
+  </div>`;
 }
 function closureBox(M, role) {
   const cs = (M.closures || []).filter((c) => !c.reopened_at);
@@ -481,25 +510,21 @@ async function viewPedidos() {
 async function viewFeriados() {
   const y = Number(S.month.slice(0, 4));
   const H = await api('GET', `/api/holidays?y=${y}`);
-  const TR = { dobro: 'paga em dobro', banco: 'vai para o banco', ignorar: 'dia normal' };
   return html`
   <div class="row month"><button data-action="year" data-d="-1">‹</button><b>${y}</b><button data-action="year" data-d="1">›</button></div>
   <div class="card"><h3>Feriados de ${y}</h3><ul class="plist">
-    ${H.effective.map((h) => html`<li><b>${ddmm(h.date)}</b> ${WD3[new Date(h.date + 'T12:00:00Z').getUTCDay()]} · ${h.name} <span class="tag">${h.national ? 'nacional' : h.recurring ? 'todo ano' : 'só este ano'}</span> <span class="muted small">trabalho ${TR[h.treatment]}</span></li>`)}
+    ${H.effective.map((h) => html`<li><b>${ddmm(h.date)}</b> ${WD3[new Date(h.date + 'T12:00:00Z').getUTCDay()]} · ${h.name} <span class="tag">${h.national ? 'nacional' : h.recurring ? 'todo ano' : 'só este ano'}</span></li>`)}
   </ul></div>
   <form class="card" data-form="holiday">
     <h3>Adicionar feriado estadual ou municipal</h3>
     <label>Data<input type="date" name="date" required></label>
     <label>Nome<input name="name" required placeholder="Ex.: Data Magna do Ceará"></label>
     <label class="check"><input type="checkbox" name="recurring" checked> Repete todo ano na mesma data</label>
-    <label>Se ela trabalhar nesse dia<select name="treatment">
-      <option value="dobro">Pagar em dobro (100%)</option>
-      <option value="banco">Compensar no banco do mês (50%)</option>
-      <option value="ignorar">Não é feriado para nós (anula um nacional na mesma data)</option>
-    </select></label>
+    <label class="check"><input type="checkbox" name="ignore"> Não é feriado para nós (anula um nacional na mesma data)</label>
+    <p class="muted small">Se ela trabalhar no feriado, você escolhe no espelho, antes de fechar o mês, se foi pago em dobro ou compensado.</p>
     <button class="primary" type="submit">Adicionar</button>
   </form>
-  ${H.custom.length ? html`<div class="card"><h3>Cadastrados por você</h3><ul class="plist">${H.custom.map((h) => html`<li>${h.date ? ddmmyyyy(h.date) : `${h.md.slice(3)}/${h.md.slice(0, 2)} (todo ano)`} · ${h.name} · ${TR[h.treatment]} <button class="link" data-action="del-holiday" data-id="${h.id}">remover</button></li>`)}</ul></div>` : ''}`;
+  ${H.custom.length ? html`<div class="card"><h3>Cadastrados por você</h3><ul class="plist">${H.custom.map((h) => html`<li>${h.date ? ddmmyyyy(h.date) : `${h.md.slice(3)}/${h.md.slice(0, 2)} (todo ano)`} · ${h.name}${h.treatment === 'ignorar' ? ' · anula o nacional' : ''} <button class="link" data-action="del-holiday" data-id="${h.id}">remover</button></li>`)}</ul></div>` : ''}`;
 }
 function scheduleInputs(s) {
   return html`<div class="sched">${WD.map((w, i) => html`<label>${WD3[i]}<input name="d${i}" value="${s ? fmtMin(s[i]) : '00:00'}" inputmode="numeric" placeholder="08:00"></label>`)}</div>`;
@@ -515,7 +540,13 @@ async function viewEquipe() {
     <h3>${editing ? `Editar ${editing.name}` : 'Nova empregada'}</h3>
     <label>Nome<input name="name" value="${e.name || ''}" required></label>
     <label>Função<input name="role_title" value="${e.role_title || ''}" placeholder="Babá, cozinheira…"></label>
+    <label>Nome completo, como no eSocial (para separar o recibo)<input name="full_name" value="${e.full_name || ''}"></label>
     <label>Admissão<input type="date" name="admission" value="${e.admission || ''}"></label>
+    <div class="row wrap">
+      <label>Salário (R$)<input name="salary" inputmode="decimal" value="${e.salary_cents != null ? (e.salary_cents / 100).toFixed(2).replace('.', ',') : ''}" placeholder="1.518,00"></label>
+      <label>Divisor<input type="number" name="divisor" value="${e.divisor || 210}" min="100" max="240"></label>
+      <label>Adicional de hora extra (%)<input type="number" name="he_pct" value="${e.he_pct || 50}" min="50" max="200"></label>
+    </div>
     <fieldset><legend>Horas previstas por dia (HH:MM)</legend>${scheduleInputs(e.schedule)}<p class="muted small">Total semanal atual: ${weekly(e.schedule)}. Coloque 00:00 nos dias de folga.</p></fieldset>
     <label>Repouso semanal remunerado<select name="dsr_weekday">${WD.map((w, i) => html`<option value="${i}" ${i === e.dsr_weekday ? raw('selected') : ''}>${w}</option>`)}</select></label>
     <label>Intervalo mínimo (min)<input type="number" name="min_interval" value="${e.min_interval}" min="0" max="120"></label>
@@ -572,7 +603,77 @@ async function viewConta() {
   <p class="muted small">Para instalar no celular: abra este endereço no Chrome e toque em ⋮ › Adicionar à tela inicial (no iPhone, Compartilhar › Adicionar à Tela de Início).</p>`;
 }
 
-const VIEWS = { ponto: viewPonto, espelho: () => (S.user.role === 'employer' ? viewEspelhoPatrao() : viewMeuEspelho()), ajustes: viewAjustes, hoje: viewHoje, pedidos: viewPedidos, feriados: viewFeriados, equipe: viewEquipe, historico: viewHistorico, conta: viewConta };
+// ---------- documentos (empregador) ----------
+const fileB64 = (file) => new Promise((ok, err) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => err(new Error('Não consegui ler o arquivo')); r.readAsDataURL(file); });
+const PIX_KINDS = [['salario', 'Salário'], ['ferias', 'Férias'], ['13-1', '13º (1ª parcela)'], ['13-2', '13º (2ª parcela)'], ['rescisao', 'Rescisão'], ['adiantamento', 'Adiantamento'], ['outro', 'Outro']];
+const fmtSize = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+async function viewDocs() {
+  const emps = (await api('GET', '/api/employees')).filter((e) => e.active);
+  if (!emps.length) return html`<p class="muted">Cadastre uma empregada primeiro.</p>`;
+  if (!S.docEmp || !emps.some((e) => e.id === S.docEmp)) S.docEmp = emps[0].id;
+  const files = await api('GET', `/api/docs/list?employee=${S.docEmp}`);
+  const prev = shiftMonth(S.me.today.slice(0, 7), -1);
+  const empOpts = (sel) => emps.map((e) => html`<option value="${e.id}" ${e.id === sel ? raw('selected') : ''}>${e.name}</option>`);
+  return html`
+  <form class="card" data-form="esocial">
+    <h3>Recibo do eSocial</h3>
+    <p class="muted small">Mande o PDF do mês com todas as empregadas. O app separa a via de cada uma e salva na pasta dela.</p>
+    <input type="file" name="file" accept="application/pdf,.pdf" required>
+    <button class="primary" type="submit">Ler recibo</button>
+    <div id="esocial-preview"></div>
+  </form>
+  <form class="card" data-form="pix">
+    <h3>Comprovante de pagamento (Pix)</h3>
+    <div class="row wrap">
+      <label>Empregada<select name="employee_id">${empOpts(S.docEmp)}</select></label>
+      <label>Tipo<select name="kind" data-action="pix-kind">${PIX_KINDS.map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select></label>
+      <label>Competência<input type="month" name="month" value="${prev}" required></label>
+    </div>
+    <label id="pix-label" hidden>Descrição<input name="label" placeholder="Ex.: reembolso"></label>
+    <input type="file" name="file" accept="application/pdf,image/*" multiple required>
+    <button class="primary" type="submit">Salvar comprovante</button>
+    <p class="muted small">O arquivo é salvo como "Pix salário AAAA-MM Nome".</p>
+  </form>
+  <div class="card">
+    <div class="row between"><h3>Arquivos</h3><select data-action="doc-emp">${empOpts(S.docEmp)}</select></div>
+    ${files.length ? html`<ul class="plist small">${files.map((f) => html`<li><a href="/api/docs/download?path=${encodeURIComponent(f.path)}" target="_blank" rel="noopener">${f.path.split('/').slice(1).join(' / ')}</a> <span class="muted">${fmtSize(f.size)}</span></li>`)}</ul>` : html`<p class="muted">Nenhum arquivo ainda.</p>`}
+  </div>
+  <details class="card"><summary>Importar marcações do Doméstica App (temporário)</summary>
+    <form data-form="domestica">
+      <p class="muted small">Mande o espelho em PDF de uma empregada. Só entram os dias que ainda não têm marcação no app novo; elas ficam marcadas com ⁱ.</p>
+      <div class="row wrap">
+        <label>Empregada<select name="employee_id">${empOpts(S.docEmp)}</select></label>
+        <label>Mês do espelho<input type="month" name="month" value="${S.me.today.slice(0, 7)}" required></label>
+      </div>
+      <input type="file" name="file" accept="application/pdf,.pdf" required>
+      <button class="primary" type="submit">Ler espelho</button>
+    </form>
+    <div id="dom-preview"></div>
+  </details>`;
+}
+function esocialPreview(r) {
+  return html`<div class="preview">
+    <p>${r.pages} páginas · ${r.items.length} via(s) de empregada · ${r.employer_pages} via(s) do empregador ignoradas${r.unknown_pages.length ? html` · <span class="neg">páginas não reconhecidas: ${r.unknown_pages.join(', ')}</span>` : ''}</p>
+    ${r.items.length ? html`<table class="mini"><thead><tr><th>Nome no recibo</th><th>Competência</th><th>Págs.</th><th>Salvar na pasta de</th></tr></thead><tbody>
+      ${r.items.map((it) => html`<tr><td>${it.name}</td><td>${it.month ? monthLabel(it.month) : html`<span class="neg">não achei</span>`}</td><td>${it.pages.join(', ')}</td>
+        <td><select data-esocial-item="${it.index}"><option value="">não salvar</option>${r.employees.map((e) => html`<option value="${e.id}" ${e.id === it.employee_id ? raw('selected') : ''}>${e.name}</option>`)}</select></td></tr>`)}
+    </tbody></table>
+    <button class="primary" type="button" data-action="esocial-save" data-id="${r.upload_id}">Salvar nas pastas</button>` : html`<p class="neg">Não encontrei nenhuma via de empregada neste PDF.</p>`}
+  </div>`;
+}
+function domesticaPreviewView(r, empId, month) {
+  const ok = r.days.filter((d) => !d.skip);
+  return html`<div class="preview">
+    <p><b>${ok.length}</b> dia(s) a importar, ${r.days.length - ok.length} pulado(s).</p>
+    <table class="mini"><thead><tr><th>Dia</th><th>Marcações</th><th></th></tr></thead><tbody>
+      ${r.days.map((d) => html`<tr class="${d.skip ? 'muted' : ''}"><td>${ddmm(d.date)}</td><td>${d.punches.map((p) => `${p.hm}${p.next_day ? '+1' : ''}`).join(' · ')}</td><td>${d.skip ? `pula: ${d.skip}` : 'importa'}</td></tr>`)}
+    </tbody></table>
+    ${r.problems.length ? html`<p class="warn small">Linhas para conferir:<br>${r.problems.map((p) => html`${p.day}: ${p.motivo}<br>`)}</p>` : ''}
+    ${ok.length ? html`<button class="primary" type="button" data-action="dom-save" data-id="${r.upload_id}" data-emp="${empId}" data-month="${month}">Importar ${ok.length} dia(s)</button>` : ''}
+  </div>`;
+}
+
+const VIEWS = { docs: viewDocs, ponto: viewPonto, espelho: () => (S.user.role === 'employer' ? viewEspelhoPatrao() : viewMeuEspelho()), ajustes: viewAjustes, hoje: viewHoje, pedidos: viewPedidos, feriados: viewFeriados, equipe: viewEquipe, historico: viewHistorico, conta: viewConta };
 
 // ---------- eventos ----------
 document.addEventListener('click', async (ev) => {
@@ -613,6 +714,23 @@ document.addEventListener('click', async (ev) => {
       await api('POST', `/api/requests/${t.dataset.id}/decide`, { approve: t.dataset.ok === '1', note }); toast('Pedido decidido'); loadTab();
     }
     else if (a === 'del-holiday') { await api('POST', `/api/holidays/${t.dataset.id}/remove`, {}); loadTab(); }
+    else if (a === 'esocial-save') {
+      const items = [...document.querySelectorAll('[data-esocial-item]')].map((sel) => ({ index: Number(sel.dataset.esocialItem), employee_id: sel.value ? Number(sel.value) : null })).filter((x) => x.employee_id);
+      if (!items.length) { toast('Escolha ao menos uma empregada', true); return; }
+      t.disabled = true;
+      const r = await api('POST', '/api/docs/esocial/save', { upload_id: t.dataset.id, items });
+      toast(`${r.saved.length} via(s) salva(s)`); loadTab();
+    }
+    else if (a === 'dom-save') {
+      t.disabled = true;
+      const r = await api('POST', '/api/import/domestica/save', { upload_id: t.dataset.id, employee_id: Number(t.dataset.emp), month: t.dataset.month });
+      toast(`${r.punches} marcações importadas em ${r.days} dia(s)`); $('#dom-preview').innerHTML = '';
+    }
+    else if (a === 'hol-dec') {
+      const d = S.M.days.find((x) => x.date === t.dataset.date);
+      const dec = d && d.holiday && d.holiday.decision === t.dataset.dec ? null : t.dataset.dec; // tocar de novo desfaz
+      await api('POST', '/api/holiday-decision', { employee_id: S.empId, date: t.dataset.date, decision: dec }); loadTab();
+    }
     else if (a === 'pair') {
       const r = await api('POST', `/api/employees/${t.dataset.id}/pair`, {});
       $('#pair-code').innerHTML = html`<div class="paircode"><div class="code">${r.code}</div><div class="muted small">Válido até ${fmtHm(r.expires_at)}. No celular dela: abrir o endereço do ponto › Ativar este celular.</div></div>`.s;
@@ -629,6 +747,8 @@ document.addEventListener('click', async (ev) => {
 document.addEventListener('change', (ev) => {
   const t = ev.target;
   if (t.dataset.action === 'pick-emp') { S.empId = Number(t.value); loadTab(); }
+  if (t.dataset.action === 'doc-emp') { S.docEmp = Number(t.value); loadTab(); }
+  if (t.dataset.action === 'pix-kind') $('#pix-label').hidden = t.value !== 'outro';
   if (t.dataset.action === 'req-action' || (t.dataset.action === 'req-date' && t.form.action.value === 'void')) {
     const v = t.form.action.value === 'void';
     $('#req-add').hidden = v; $('#req-void').hidden = !v;
@@ -657,6 +777,22 @@ document.addEventListener('submit', async (ev) => {
       if (fd.new_pin !== fd.new_pin2) throw new Error('Os dois PINs novos não são iguais');
       await api('POST', '/api/my/pin', { pin: fd.pin, new_pin: fd.new_pin }); toast('PIN trocado'); f.reset(); return;
     }
+    if (kind === 'esocial') {
+      const r = await api('POST', '/api/docs/esocial/preview', { file_b64: await fileB64(f.file.files[0]) });
+      $('#esocial-preview').innerHTML = esocialPreview(r).s; return;
+    }
+    if (kind === 'pix') {
+      const saved = [];
+      for (const file of f.file.files) {
+        const r = await api('POST', '/api/docs/upload', { employee_id: Number(fd.employee_id), kind: fd.kind, label: fd.label, month: fd.month, file_b64: await fileB64(file) });
+        saved.push(r.saved);
+      }
+      toast(`${saved.length} comprovante(s) salvo(s)`); S.docEmp = Number(fd.employee_id); loadTab(); return;
+    }
+    if (kind === 'domestica') {
+      const r = await api('POST', '/api/import/domestica/preview', { employee_id: Number(fd.employee_id), month: fd.month, file_b64: await fileB64(f.file.files[0]) });
+      $('#dom-preview').innerHTML = domesticaPreviewView(r, Number(fd.employee_id), fd.month).s; return;
+    }
     if (kind === 'bio') {
       if (btn && btn.value === 'off') { await api('POST', '/api/my/biometric/remove', { pin: fd.pin }); toast('Digital desativada'); }
       else { await enableBio(fd.pin); toast('Digital ativada'); }
@@ -679,10 +815,10 @@ document.addEventListener('submit', async (ev) => {
     } else if (kind === 'mark') {
       await api('POST', '/api/marks', { employee_id: S.empId, date: f.dataset.date, until: fd.until, type: fd.type, note: fd.note }); toast('Ocorrência lançada'); loadTab();
     } else if (kind === 'holiday') {
-      await api('POST', '/api/holidays', { date: fd.date, name: fd.name, recurring: !!fd.recurring, treatment: fd.treatment }); toast('Feriado adicionado'); loadTab();
+      await api('POST', '/api/holidays', { date: fd.date, name: fd.name, recurring: !!fd.recurring, ignore: !!fd.ignore }); toast('Feriado adicionado'); loadTab();
     } else if (kind === 'emp') {
       const schedule = []; for (let i = 0; i < 7; i++) { const m = parseHm(fd[`d${i}`] || '0:00'); if (m == null) throw new Error(`Horário inválido em ${WD[i]}`); schedule.push(m); }
-      const body = { name: fd.name, role_title: fd.role_title, admission: fd.admission, schedule, dsr_weekday: Number(fd.dsr_weekday), min_interval: Number(fd.min_interval), max_interval: Number(fd.max_interval), live_in: !!fd.live_in, night_reduction: !!fd.night_reduction, require_pin: !!fd.require_pin };
+      const body = { name: fd.name, role_title: fd.role_title, admission: fd.admission, schedule, dsr_weekday: Number(fd.dsr_weekday), min_interval: Number(fd.min_interval), max_interval: Number(fd.max_interval), live_in: !!fd.live_in, night_reduction: !!fd.night_reduction, require_pin: !!fd.require_pin, full_name: fd.full_name, salary: fd.salary, divisor: Number(fd.divisor), he_pct: Number(fd.he_pct) };
       if (f.dataset.id) { body.active = !!fd.active; await api('PUT', `/api/employees/${f.dataset.id}`, body); S.editEmp = null; }
       else { const r = await api('POST', '/api/employees', body); S.editEmp = r.id; } // abre a ficha para gerar o código do celular
       toast('Cadastro salvo'); loadTab();
