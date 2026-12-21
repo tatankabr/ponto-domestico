@@ -50,7 +50,7 @@ async function api(method, url, body) {
   let data = null;
   try { data = await r.json(); } catch { /* sem corpo */ }
   if (r.status === 401 && url !== '/api/login') { S.user = null; render(); throw new Error('Sessão expirada'); }
-  if (!r.ok) throw new Error((data && data.error) || `Erro ${r.status}`);
+  if (!r.ok) { const e = new Error((data && data.error) || `Erro ${r.status}`); e.status = r.status; throw e; }
   return data;
 }
 
@@ -236,6 +236,8 @@ function askPunch(kind) {
   </form>`.s;
   const pin = $('#confirm input[name=pin]'); if (pin && !bioOn()) pin.focus();
 }
+// Sem rede, ou servidor fora do ar (502-504 e 52x do Cloudflare durante atualização/reinício).
+const isOffline = (e) => /fetch|Network|Load failed/i.test(e.message) || (e.status >= 502 && e.status <= 504) || (e.status >= 520 && e.status <= 530);
 async function doPunch(kind, pin) {
   const item = { clientId: newId(), kind, clientTs: Math.round(serverNow()), pin: pin || undefined };
   if (needPin()) {
@@ -246,7 +248,7 @@ async function doPunch(kind, pin) {
     $('#confirm').innerHTML = '';
     toast(`${KIND_SHORT[kind]} registrada às ${r.hm}`);
   } catch (e) {
-    if (/fetch|Network|Load failed/i.test(e.message)) {
+    if (isOffline(e)) {
       setQueue([...queue(), item]);
       toast('Sem conexão: marcação guardada no celular, será enviada depois');
     } else { toast(e.message, true); return; } // PIN errado: mantém o formulário aberto
@@ -258,7 +260,7 @@ async function flushQueue() {
   const rest = [];
   for (const p of q) {
     try { await api('POST', '/api/punch', { kind: p.kind, clientId: p.clientId, clientTs: p.clientTs, offline: true, pin: p.pin, bio: p.bio }); }
-    catch (e) { if (/fetch|Network|Load failed/i.test(e.message)) rest.push(p); else toast(`Marcação offline recusada: ${e.message}`, true); }
+    catch (e) { if (isOffline(e)) rest.push(p); else toast(`Marcação offline recusada: ${e.message}`, true); }
   }
   setQueue(rest);
   if (rest.length < q.length) { toast('Marcações offline enviadas'); if (S.tab === 'ponto') loadTab(); }
