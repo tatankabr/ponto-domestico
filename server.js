@@ -794,7 +794,7 @@ route('POST', '/api/docs/esocial/preview', 'employer', async (req, res, { body }
   const emps = activeEmps();
   const items = r.groups.map((g, index) => {
     const m = D.matchEmployee(g.name, emps);
-    return { index, name: g.name, month: g.month, pages: g.pages, employee_id: m ? m.id : null };
+    return { index, name: g.name, month: g.month, kind: g.kind, pages: g.pages, employee_id: m ? m.id : null };
   });
   return { upload_id: id, items, employees: emps, pages: r.parsed.length,
     employer_pages: r.parsed.filter((p) => p.via === 'empregador').length,
@@ -809,7 +809,7 @@ route('POST', '/api/docs/esocial/save', 'employer', async (req, res, { user, bod
     const g = groups[Number(it.index)]; if (!g || !it.employee_id) continue;
     if (!g.month) bad(`Não achei a competência da via de ${g.name}`);
     const emp = empRow(Number(it.employee_id));
-    const dest = D.uniquePath(D.employeeDir(emp, g.month), `eSocial recibo ${g.month} ${D.safeName(emp.name)}`, 'pdf');
+    const dest = D.uniquePath(D.employeeDir(emp, g.month), g.kind === '13' ? `eSocial recibo 13º ${g.month.slice(0, 4)} ${D.safeName(emp.name)}` : `eSocial recibo ${g.month} ${D.safeName(emp.name)}`, 'pdf');
     D.extractPages(file, g.pages, dest);
     saved.push(D.rel(dest));
     audit(user, emp.id, 'documento_salvo', { tipo: 'esocial', arquivo: D.rel(dest), paginas: g.pages }, clientIp(req));

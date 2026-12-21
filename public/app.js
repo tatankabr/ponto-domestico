@@ -662,7 +662,7 @@ function esocialPreview(r) {
   return html`<div class="preview">
     <p>${r.pages} páginas · ${r.items.length} via(s) de empregada · ${r.employer_pages} via(s) do empregador ignoradas${r.unknown_pages.length ? html` · <span class="neg">páginas não reconhecidas: ${r.unknown_pages.join(', ')}</span>` : ''}</p>
     ${r.items.length ? html`<table class="mini"><thead><tr><th>Nome no recibo</th><th>Competência</th><th>Págs.</th><th>Salvar na pasta de</th></tr></thead><tbody>
-      ${r.items.map((it) => html`<tr><td>${it.name}</td><td>${it.month ? monthLabel(it.month) : html`<span class="neg">não achei</span>`}</td><td>${it.pages.join(', ')}</td>
+      ${r.items.map((it) => html`<tr><td>${it.name}</td><td>${it.kind === '13' ? `13º salário ${it.month.slice(0, 4)}` : it.month ? monthLabel(it.month) : html`<span class="neg">não achei</span>`}</td><td>${it.pages.join(', ')}</td>
         <td><select data-esocial-item="${it.index}"><option value="">não salvar</option>${r.employees.map((e) => html`<option value="${e.id}" ${e.id === it.employee_id ? raw('selected') : ''}>${e.name}</option>`)}</select></td></tr>`)}
     </tbody></table>
     <button class="primary" type="button" data-action="esocial-save" data-id="${r.upload_id}">Salvar nas pastas</button>` : html`<p class="neg">Não encontrei nenhuma via de empregada neste PDF.</p>`}
