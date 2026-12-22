@@ -708,7 +708,7 @@ document.addEventListener('click', async (ev) => {
     else if (a === 'remove-mark') { await api('POST', `/api/marks/${t.dataset.id}/remove`, {}); toast('Ocorrência removida'); loadTab(); }
     else if (a === 'close-month') {
       if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Toque de novo para confirmar o fechamento'; return; }
-      await api('POST', '/api/close', { employee_id: S.empId, month: S.month }); toast('Mês fechado e enviado para a empregada'); loadTab();
+      const r = await api('POST', '/api/close', { employee_id: S.empId, month: S.month }); toast(r.pdf ? 'Mês fechado. PDF salvo em Documentos' : 'Mês fechado e enviado para a empregada'); loadTab();
     }
     else if (a === 'reopen') {
       const box = t.parentElement;

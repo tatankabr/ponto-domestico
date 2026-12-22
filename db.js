@@ -151,6 +151,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS holiday_decisions (
   decided_by INTEGER, decided_at INTEGER NOT NULL,
   PRIMARY KEY (employee_id, date)
 )`);
+const cloCols = db.prepare('PRAGMA table_info(closures)').all().map((c) => c.name);
+if (!cloCols.includes('pdf_path')) db.exec('ALTER TABLE closures ADD COLUMN pdf_path TEXT');
 if (!empCols.includes('require_pin')) db.exec('ALTER TABLE employees ADD COLUMN require_pin INTEGER NOT NULL DEFAULT 1');
 
 function get(sql, ...p) { return db.prepare(sql).get(...p); }
