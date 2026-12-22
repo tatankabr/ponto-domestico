@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { get, all, run, tx, setting, setSetting } = require('./db');
 const C = require('./calc');
 const D = require('./docs');
+const { renderEspelho } = require('./espelho-pdf');
 
 const PORT = Number(process.env.PORT || 8080);
 const SESSION_DAYS = Number(process.env.SESSION_DAYS || 120);
@@ -551,6 +552,7 @@ route('POST', '/api/my/ack', 'employee', async (req, res, { user, body }) => {
   if (!body.accept && comment.length < 3) bad('Explique o que está errado');
   run('UPDATE closures SET ack_status=?, ack_at=?, ack_comment=?, ack_ip=?, ack_user_agent=? WHERE id=?', status, Date.now(), comment, clientIp(req), String(req.headers['user-agent'] || '').slice(0, 300), c.id);
   audit(user, user.employee_id, `espelho_${status}`, { closure_id: c.id, hash: c.hash, comment }, clientIp(req));
+  saveClosurePdf(c.id);
   return { ok: true };
 });
 route('GET', '/api/closures/:id', 'any', async (req, res, { user, params }) => {
@@ -738,6 +740,34 @@ route('POST', '/api/holiday-decision', 'employer', async (req, res, { user, body
   audit(user, empId, 'feriado_decidido', { date: body.date, decision: body.decision || null }, clientIp(req));
   return { ok: true };
 });
+// PDF do espelho fechado na pasta da empregada (empregada/ano/mês, a mesma da aba Documentos).
+// Refeito quando ela responde e quando o mês é reaberto (aí ganha "reaberto" no nome).
+function saveClosurePdf(closureId) {
+  try {
+    const c = get('SELECT * FROM closures WHERE id = ?', closureId);
+    if (!c) return null;
+    const emp = empRow(c.employee_id);
+    let dest = null;
+    if (c.pdf_path) {
+      dest = D.resolveDoc(c.pdf_path);
+      if (!dest) return null; // apagado ou movido à mão: não recria
+    }
+    const base = `Espelho de ponto ${c.month} ${D.safeName(emp.name)}${c.version > 1 ? ` v${c.version}` : ''}`;
+    if (!dest) dest = D.uniquePath(D.employeeDir(emp, c.month), base, 'pdf');
+    if (c.reopened_at && !/ reaberto(?: \(\d+\))?\.pdf$/.test(dest)) {
+      const moved = D.uniquePath(path.dirname(dest), `${base} reaberto`, 'pdf');
+      if (fs.existsSync(dest)) fs.renameSync(dest, moved);
+      dest = moved;
+    }
+    const buf = renderEspelho(JSON.parse(c.snapshot), c);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const tmp = `${dest}.tmp`;
+    fs.writeFileSync(tmp, buf); fs.renameSync(tmp, dest);
+    const r = D.rel(dest);
+    if (r !== c.pdf_path) run('UPDATE closures SET pdf_path = ? WHERE id = ?', r, c.id);
+    return r;
+  } catch (e) { console.error('Falha ao salvar o PDF do espelho:', e.message); return null; }
+}
 route('POST', '/api/close', 'employer', async (req, res, { user, body }) => {
   const empId = empRow(Number(body.employee_id)).id;
   const month = String(body.month || '');
@@ -753,7 +783,8 @@ route('POST', '/api/close', 'employer', async (req, res, { user, body }) => {
   const ver = (get('SELECT MAX(version) AS v FROM closures WHERE employee_id=? AND month=?', empId, month).v || 0) + 1;
   const r = run('INSERT INTO closures(employee_id,month,version,snapshot,hash,closed_by,closed_at) VALUES(?,?,?,?,?,?,?)', empId, month, ver, json, hash, user.id, Date.now());
   audit(user, empId, 'mes_fechado', { month, version: ver, hash }, clientIp(req));
-  return { ok: true, id: Number(r.lastInsertRowid), hash };
+  const pdf = saveClosurePdf(Number(r.lastInsertRowid));
+  return { ok: true, id: Number(r.lastInsertRowid), hash, pdf };
 });
 route('POST', '/api/closures/:id/reopen', 'employer', async (req, res, { user, body, params }) => {
   const c = get('SELECT * FROM closures WHERE id=? AND reopened_at IS NULL', Number(params.id));
@@ -761,6 +792,7 @@ route('POST', '/api/closures/:id/reopen', 'employer', async (req, res, { user, b
   const reason = txt(body.reason); if (reason.length < 3) bad('Informe o motivo da reabertura');
   run('UPDATE closures SET reopened_at=?, reopened_by=?, reopen_reason=? WHERE id=?', Date.now(), user.id, reason, c.id);
   audit(user, c.employee_id, 'mes_reaberto', { month: c.month, version: c.version, reason }, clientIp(req));
+  saveClosurePdf(c.id);
   return { ok: true };
 });
 route('GET', '/api/my/closures', 'employee', async (req, res, { user }) =>
@@ -970,6 +1002,8 @@ async function dailyBackup() {
 
 if (require.main === module) {
   dailyBackup(); setInterval(dailyBackup, 3600000);
+  // meses fechados antes desta versão: gera o PDF uma vez
+  for (const c of all('SELECT id FROM closures WHERE pdf_path IS NULL AND reopened_at IS NULL')) saveClosurePdf(c.id);
   server.listen(PORT, () => {
     console.log(`Ponto doméstico ouvindo na porta ${PORT} (fuso ${C.TZ})`);
     if (CF_TEAM && CF_AUD) console.log(`Empregador: exige Cloudflare Access (${CF_TEAM})${LOCAL_NETS.length ? ` ou rede local ${LOCAL_NETS.join(', ')}` : ''}`);
@@ -977,4 +1011,4 @@ if (require.main === module) {
     else console.warn('ATENÇÃO: CF_ACCESS_TEAM_DOMAIN/CF_ACCESS_AUD e ADMIN_LOCAL_NETS não configurados. O login do empregador fica aberto a qualquer rede. Use só para teste.');
   });
 }
-module.exports = { server, buildMonth, verifyAccessJwt, inCidr, challengeOf };
+module.exports = { server, buildMonth, saveClosurePdf, verifyAccessJwt, inCidr, challengeOf };

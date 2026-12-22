@@ -3,7 +3,7 @@ FROM node:22-alpine
 RUN apk add --no-cache poppler-utils
 ENV NODE_ENV=production PORT=8080 DATA_DIR=/data DOCS_DIR=/docs TZ_NAME=America/Fortaleza
 WORKDIR /app
-COPY package.json calc.js db.js docs.js server.js ./
+COPY package.json calc.js db.js docs.js espelho-pdf.js server.js ./
 COPY public ./public
 RUN mkdir -p /data /docs && chown node:node /data /docs
 USER node
