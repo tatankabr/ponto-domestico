@@ -568,8 +568,10 @@ route('GET', '/api/status', 'employer', async () => {
   const today = C.todayLocal();
   return all('SELECT * FROM employees WHERE active = 1 ORDER BY name').map((e) => {
     const last = get('SELECT * FROM punches WHERE employee_id = ? AND voided_at IS NULL ORDER BY ts DESC LIMIT 1', e.id);
-    const todayRows = all('SELECT * FROM punches WHERE employee_id = ? AND work_date = ? AND voided_at IS NULL ORDER BY ts', e.id, last && last.work_date >= C.addDays(today, -1) ? last.work_date : today).map(slimPunch);
-    return { id: e.id, name: e.name, role_title: e.role_title, last: last ? slimPunch(last) : null, today: todayRows, next: nextKinds(e.id) };
+    // mostra o dia de hoje ou, se ela ainda não bateu hoje, o de ontem (turno que passou da meia-noite ou o último expediente)
+    const day = last && last.work_date >= C.addDays(today, -1) ? last.work_date : today;
+    const todayRows = all('SELECT * FROM punches WHERE employee_id = ? AND work_date = ? AND voided_at IS NULL ORDER BY ts', e.id, day).map(slimPunch);
+    return { id: e.id, name: e.name, role_title: e.role_title, last: last ? slimPunch(last) : null, today: todayRows, day, date: today, next: nextKinds(e.id) };
   });
 });
 route('GET', '/api/employees', 'employer', async () => all('SELECT * FROM employees ORDER BY active DESC, name').map((e) => publicEmp({ ...e, schedule: JSON.parse(e.schedule) })));

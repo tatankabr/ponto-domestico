@@ -56,6 +56,8 @@ code { font-size: .8rem; background: #eef2f1; padding: 0 .3rem; border-radius: 4
 .plist li:last-child { border-bottom: 0; }
 .plist.inline { display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
 .plist.inline li { border: 0; }
+.plist.old { opacity: .55; }
+.day-tag { margin: .2rem 0 0; }
 .plist li.pending { color: var(--warn); }
 .audit details { display: inline; margin-left: .3rem; }
 .reqs { list-style: none; padding: 0; margin: 0; }
