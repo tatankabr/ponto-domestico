@@ -1,5 +1,5 @@
 // Guarda a "casca" do app para abrir sem internet. A API nunca é cacheada.
-const CACHE = 'ponto-v7';
+const CACHE = 'ponto-v8';
 const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {

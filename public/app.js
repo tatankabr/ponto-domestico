@@ -426,9 +426,15 @@ async function viewHoje() {
   if (!st.length) return html`<div class="card"><p>Nenhuma empregada cadastrada ainda.</p><button class="primary" data-tab="equipe">Cadastrar empregada</button></div>`;
   return html`${st.map((e) => {
     const state = !e.last || e.next.includes('entrada') ? ['fora', 'Fora do expediente'] : e.next.includes('intervalo_fim') ? ['intervalo', 'Em intervalo'] : ['trabalhando', 'Trabalhando'];
+    // horários de ontem: se o turno já terminou, ela ainda não começou hoje; se não terminou, é um turno que passou da meia-noite
+    const yesterday = e.day && e.date && e.day < e.date && e.today.length;
+    if (yesterday && state[0] === 'fora') state[1] = 'Ainda não começou hoje';
+    const list = html`<ul class="plist inline ${yesterday && state[0] === 'fora' ? 'old' : ''}">${e.today.map((p) => html`<li><b>${p.hm}</b> ${KIND_SHORT[p.kind]}</li>`)}</ul>`;
     return html`<div class="card emp">
       <div class="row between"><h3>${e.name}</h3><span class="state ${state[0]}">${state[1]}</span></div>
-      ${e.today.length ? html`<ul class="plist inline">${e.today.map((p) => html`<li><b>${p.hm}</b> ${KIND_SHORT[p.kind]}</li>`)}</ul>` : html`<p class="muted">Sem marcações hoje.${e.last ? ` Última: ${fmtDateTime(e.last.ts)}` : ''}</p>`}
+      ${!e.today.length ? html`<p class="muted">Sem marcações hoje.${e.last ? ` Última: ${fmtDateTime(e.last.ts)}` : ''}</p>`
+        : yesterday ? html`<p class="muted small day-tag">${state[0] === 'fora' ? `Último expediente: ontem, ${ddmm(e.day)}` : `Turno começou ontem, ${ddmm(e.day)}`}</p>${list}`
+        : list}
       <button class="link" data-action="open-espelho" data-id="${e.id}">Ver espelho</button>
     </div>`;
   })}`;
