@@ -709,14 +709,47 @@ route('POST', '/api/marks', 'employer', async (req, res, { user, body }) => {
   const until = isDate(body.until) ? body.until : body.date;
   if (until < body.date || C.daysBetween(body.date, until) > 62) bad('Período inválido (máximo 62 dias)');
   const note = txt(body.note, 300);
+  // horas abonadas só num dia (atestado de meio período, consulta): vazio = dia todo
+  let minutes = null;
+  if (body.minutes != null && body.minutes !== '' && Number(body.minutes) > 0) {
+    if (body.type === 'falta') bad('Falta não abona horas');
+    if (until !== body.date) bad('Horas abonadas valem para um dia só; para um período, deixe as horas em branco');
+    minutes = Math.round(Number(body.minutes));
+    if (!(minutes > 0 && minutes < 1440)) bad('Horas abonadas inválidas');
+  }
   tx(() => {
+    for (let d = body.date; d <= until; d = C.addDays(d, 1)) assertMonthOpen(empId, d);
     for (let d = body.date; d <= until; d = C.addDays(d, 1)) {
-      assertMonthOpen(empId, d);
       run('UPDATE marks SET removed_at=?, removed_by=? WHERE employee_id=? AND date=? AND removed_at IS NULL', Date.now(), user.id, empId, d);
-      run('INSERT INTO marks(employee_id,date,type,note,created_by,created_at) VALUES(?,?,?,?,?,?)', empId, d, body.type, note, user.id, Date.now());
+      run('INSERT INTO marks(employee_id,date,type,note,minutes,created_by,created_at) VALUES(?,?,?,?,?,?,?)', empId, d, body.type, note, minutes, user.id, Date.now());
     }
   });
-  audit(user, empId, 'ocorrencia_lancada', { type: body.type, from: body.date, until, note }, clientIp(req));
+  audit(user, empId, 'ocorrencia_lancada', { type: body.type, from: body.date, until, note, minutes }, clientIp(req));
+  return { ok: true };
+});
+// períodos (dias seguidos com o mesmo tipo e observação), para o cartão "Férias e afastamentos"
+function markPeriods(rows) {
+  const out = [];
+  for (const m of rows) {
+    const p = out[out.length - 1];
+    if (p && p.type === m.type && p.note === (m.note || '') && !p.minutes && !m.minutes && C.addDays(p.until, 1) === m.date) { p.until = m.date; p.days++; continue; }
+    out.push({ type: m.type, note: m.note || '', minutes: m.minutes || null, date: m.date, until: m.date, days: 1 });
+  }
+  return out;
+}
+route('GET', '/api/absences', 'employer', async (req, res, { query }) => {
+  const empId = empRow(Number(query.get('employee'))).id;
+  const from = isDate(query.get('from')) ? query.get('from') : C.addDays(C.todayLocal(), -60);
+  return markPeriods(all("SELECT date, type, note, minutes FROM marks WHERE employee_id=? AND removed_at IS NULL AND date >= ? AND type <> 'falta' ORDER BY date LIMIT 400", empId, from));
+});
+route('POST', '/api/marks/remove-range', 'employer', async (req, res, { user, body }) => {
+  const empId = empRow(Number(body.employee_id)).id;
+  if (!isDate(body.date) || !isDate(body.until) || body.until < body.date || C.daysBetween(body.date, body.until) > 62) bad('Período inválido');
+  tx(() => {
+    for (let d = body.date; d <= body.until; d = C.addDays(d, 1)) assertMonthOpen(empId, d);
+    run('UPDATE marks SET removed_at=?, removed_by=? WHERE employee_id=? AND type=? AND date BETWEEN ? AND ? AND removed_at IS NULL', Date.now(), user.id, empId, String(body.type), body.date, body.until);
+  });
+  audit(user, empId, 'ocorrencia_removida', { type: body.type, from: body.date, until: body.until }, clientIp(req));
   return { ok: true };
 });
 route('POST', '/api/marks/:id/remove', 'employer', async (req, res, { user, params }) => {
