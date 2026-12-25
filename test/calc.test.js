@@ -137,3 +137,22 @@ test('feriado pago em dobro entra só na 100%, nunca na 50% (sem pagamento em du
   const m2 = C.calcMonth({ month: '2026-11', emp: e, punchesByDate: byDate, holidaysByDate: { '2026-11-20': { name: 'Feriado', decision: 'compensado' } }, marksByDate: {}, until: '2026-11-20' });
   assert.equal(m2.totals.he100, 0);
 });
+
+test('abono: dia todo zera o previsto; horas abonadas descontam só essa parte e não viram extra', () => {
+  // quarta, previsto 8 h
+  const todo = C.calcDay({ date: '2026-11-04', punches: [], emp, mark: { type: 'atestado' } });
+  assert.equal(todo.expected, 0); assert.equal(todo.saldo, 0); assert.equal(todo.abonado, 480);
+  // atestado de 2 h: trabalhou 6 h, saldo zero (antes: -2 h)
+  const parte = C.calcDay({ date: '2026-11-04', punches: P('2026-11-04', '10:00', '13:00', '14:00', '17:00'), emp, mark: { type: 'atestado', minutes: 120 } });
+  assert.equal(parte.expected, 360); assert.equal(parte.saldo, 0); assert.equal(parte.abonado, 120);
+  // abono maior que o previsto não gera saldo positivo
+  const maior = C.calcDay({ date: '2026-11-06', punches: [], emp, mark: { type: 'abono', minutes: 600 } });
+  assert.equal(maior.expected, 0); assert.equal(maior.saldo, 0);
+  // falta não abona
+  const falta = C.calcDay({ date: '2026-11-04', punches: [], emp, mark: { type: 'falta' } });
+  assert.equal(falta.saldo, -480); assert.equal(falta.abonado, 0);
+  // férias no mês: total de horas abonadas
+  const marks = {}; for (const d of ['2026-11-02', '2026-11-03', '2026-11-04']) marks[d] = { type: 'ferias' };
+  const m = C.calcMonth({ month: '2026-11', emp: { ...emp, admission: '2026-11-01' }, punchesByDate: {}, holidaysByDate: {}, marksByDate: marks, until: '2026-11-05' });
+  assert.equal(m.totals.abonado, 480 * 3); assert.equal(m.totals.expected, 0); assert.equal(m.totals.saldo, 0);
+});

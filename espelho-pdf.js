@@ -78,7 +78,7 @@ class Doc {
 function dayNote(d) {
   const bits = [];
   if (d.holiday) bits.push(`Feriado: ${d.holiday.name}${d.holiday.decision ? ` (${HOL_DEC[d.holiday.decision]})` : ''}`);
-  if (d.mark) bits.push((MARKS[d.mark.type] || d.mark.type) + (d.mark.note ? `: ${d.mark.note}` : ''));
+  if (d.mark) bits.push((MARKS[d.mark.type] || d.mark.type) + (d.mark.minutes ? ` (${fmtMin(d.mark.minutes)} abonadas)` : '') + (d.mark.note ? `: ${d.mark.note}` : ''));
   for (const a of d.alerts || []) bits.push(`! ${a}`);
   return bits.join(' · ');
 }
@@ -158,6 +158,7 @@ function renderEspelho(snap, c) {
     ['Intervalo não concedido (indenizar a 50%)', fmtMin(t.suppressed)],
   ];
   if (t.negativeBalance < 0) rows.push(['Saldo negativo', `${fmtMin(t.negativeBalance)} ${t.negativePolicy === 'descontar' ? '(descontado)' : '(desconsiderado)'}`]);
+  if (t.abonado) rows.push(['Horas abonadas (atestado, férias, afastamento)', fmtMin(t.abonado)]);
   rows.push(['Faltas', String(t.faltas ?? 0)]);
   if (doc.y - (rows.length * 12 + 140) < M) doc.newPage();
   doc.text(M, doc.y, `Resumo de ${monthLabel(snap.month)}`, { size: 11, font: 'F2' }); doc.y -= 15;

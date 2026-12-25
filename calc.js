@@ -105,7 +105,10 @@ function calcDay({ date, punches, emp, holiday, mark, prevLastOutTs }) {
   // Feriado: sem trabalho, previsto zero. Trabalhado e "compensado" (folga dada em outro dia):
   // conta como dia normal. Trabalhado sem decisão: fica pendente e bloqueia o fechamento.
   if (holiday && holiday.decision !== 'compensado') expected = 0;
-  if (mark && mark.type !== 'falta') expected = 0;
+  // Ocorrência abona o dia (previsto zero). Com minutos (ex.: atestado de 2 h), abona só essa parte:
+  // o resto do previsto continua valendo, e as horas abonadas não viram hora extra.
+  const abonado = mark && mark.type !== 'falta' ? (mark.minutes > 0 ? Math.min(expected, Number(mark.minutes)) : expected) : 0;
+  expected -= abonado;
 
   const pairs = [];
   for (let i = 0; i + 1 < sorted.length; i += 2) pairs.push([rel(sorted[i].ts), rel(sorted[i + 1].ts)]);
@@ -147,7 +150,7 @@ function calcDay({ date, punches, emp, holiday, mark, prevLastOutTs }) {
   return {
     date, weekday: wd, punches: sorted, pairs, odd,
     real, night, nightBonus, worked, expected, saldo, he100, intervalTotal, suppressed,
-    holiday: holiday || null, mark: mark || null, isDsr, alerts, holidayPending,
+    holiday: holiday || null, mark: mark || null, abonado, isDsr, alerts, holidayPending,
     lastOutTs: !odd && sorted.length ? sorted[sorted.length - 1].ts : null,
   };
 }
@@ -169,13 +172,14 @@ function calcMonth({ month, emp, punchesByDate, holidaysByDate, marksByDate, pre
     }
     days.push(d);
   }
-  const t = { real: 0, worked: 0, expected: 0, saldo: 0, he100: 0, night: 0, nightBonus: 0, suppressed: 0, positives: 0, negatives: 0, faltas: 0, alerts: 0, holidaysPending: 0 };
+  const t = { real: 0, worked: 0, expected: 0, saldo: 0, he100: 0, night: 0, nightBonus: 0, suppressed: 0, positives: 0, negatives: 0, faltas: 0, abonado: 0, alerts: 0, holidaysPending: 0 };
   for (const d of days) {
     if (d.future || d.inProgress) continue;
     t.real += d.real; t.worked += d.worked; t.expected += d.expected; t.saldo += d.saldo; t.he100 += d.he100;
     t.night += d.night; t.nightBonus += d.nightBonus; t.suppressed += d.suppressed;
     if (d.saldo > 0) t.positives += d.saldo; else t.negatives += d.saldo;
     if (d.mark && d.mark.type === 'falta') t.faltas++;
+    t.abonado += d.abonado || 0;
     t.alerts += d.alerts.length;
     if (d.holidayPending) t.holidaysPending++;
   }

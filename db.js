@@ -152,6 +152,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS holiday_decisions (
   PRIMARY KEY (employee_id, date)
 )`);
 const cloCols = db.prepare('PRAGMA table_info(closures)').all().map((c) => c.name);
+const markCols = db.prepare('PRAGMA table_info(marks)').all().map((c) => c.name);
+if (!markCols.includes('minutes')) db.exec('ALTER TABLE marks ADD COLUMN minutes INTEGER');
 if (!cloCols.includes('pdf_path')) db.exec('ALTER TABLE closures ADD COLUMN pdf_path TEXT');
 if (!empCols.includes('require_pin')) db.exec('ALTER TABLE employees ADD COLUMN require_pin INTEGER NOT NULL DEFAULT 1');
 

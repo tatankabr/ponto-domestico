@@ -277,7 +277,7 @@ function holidayChoice(d, editable) {
 function dayLabel(d) {
   const bits = [];
   if (d.holiday) bits.push(`Feriado: ${d.holiday.name}${d.holiday.decision ? ` (${HOL_DEC[d.holiday.decision]})` : ''}`);
-  if (d.mark) bits.push(MARKS[d.mark.type] + (d.mark.note ? `: ${d.mark.note}` : ''));
+  if (d.mark) bits.push(MARKS[d.mark.type] + (d.mark.minutes ? ` (${fmtMin(d.mark.minutes)} abonadas)` : '') + (d.mark.note ? `: ${d.mark.note}` : ''));
   return bits.join(' · ');
 }
 function punchCell(p, editable) {
@@ -319,6 +319,7 @@ function espelhoTable(M, { editable = false } = {}) {
       <dt>Horas noturnas (reduzidas, adicional 20%)</dt><dd>${fmtMin(t.nightReduced)}</dd>
       <dt>Intervalo não concedido (indenizar a 50%)</dt><dd>${fmtMin(t.suppressed)}</dd>
       ${t.negativeBalance < 0 ? html`<dt>Saldo negativo</dt><dd>${fmtMin(t.negativeBalance)} ${t.negativePolicy === 'descontar' ? '(descontado)' : '(desconsiderado)'}</dd>` : ''}
+      ${t.abonado ? html`<dt>Horas abonadas (atestado, férias, afastamento)</dt><dd>${fmtMin(t.abonado)}</dd>` : ''}
       <dt>Faltas</dt><dd>${t.faltas}</dd>
       ${t.holidaysPending ? html`<dt class="neg">Feriados trabalhados sem decisão</dt><dd class="neg">${t.holidaysPending}</dd>` : ''}
     </dl>
@@ -453,11 +454,34 @@ async function viewEspelhoPatrao() {
   ${!closed ? html`<p class="muted small no-print">Toque no dia para lançar ocorrência ou marcação; toque num horário para corrigir ou anular.</p>` : ''}
   <div id="day-panel"></div>
   ${espelhoTable(M, { editable: !closed })}
+  ${await absencesCard(S.empId)}
   ${printFooter(M)}
   <div class="row no-print">
     <button data-action="print">Imprimir / salvar PDF</button>
     ${!closed ? html`<button class="primary" data-action="close-month">Fechar mês e enviar para a empregada</button>` : ''}
   </div>`;
+}
+// Férias, atestados e afastamentos: lançar por período e ver o que já está lançado (sem precisar tocar dia a dia)
+const ABS_TYPES = { ferias: 'Férias', atestado: 'Atestado', licenca: 'Licença / afastamento', abono: 'Abono', folga: 'Folga' };
+async function absencesCard(empId) {
+  const list = await api('GET', `/api/absences?employee=${empId}`);
+  const today = S.me.today;
+  return html`<details class="card no-print absences" ${list.some((p) => p.until >= today) ? raw('open') : ''}>
+    <summary><b>Férias, atestados e afastamentos</b></summary>
+    <p class="muted small">Os dias lançados aqui não contam como previstos: as horas não trabalhadas não descontam do banco. Para abonar só parte de um dia, use "Horas abonadas".</p>
+    <form data-form="mark">
+      <div class="row wrap">
+        <select name="type">${Object.entries(ABS_TYPES).map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select>
+        <label>de <input type="date" name="date" value="${today}" required></label>
+        <label>até <input type="date" name="until" value="${today}" required></label>
+      </div>
+      <label>Horas abonadas <input type="time" name="minutes"> <span class="muted small">em branco = dia todo</span></label>
+      <input name="note" placeholder="Observação (opcional)">
+      <button class="primary" type="submit">Lançar</button>
+    </form>
+    ${list.length ? html`<ul class="plist">${list.map((p) => html`<li class="row between"><span><b>${MARKS[p.type]}</b> ${p.days > 1 ? `${ddmmyyyy(p.date)} a ${ddmmyyyy(p.until)} (${p.days} dias)` : ddmmyyyy(p.date)}${p.minutes ? ` · ${fmtMin(p.minutes)} abonadas` : ''}${p.note ? html` · <span class="muted">${p.note}</span>` : ''}</span>
+      <button class="link" data-action="remove-period" data-type="${p.type}" data-date="${p.date}" data-until="${p.until}">remover</button></li>`)}</ul>` : html`<p class="muted small">Nada lançado nos últimos 60 dias.</p>`}
+  </details>`;
 }
 function dayPanel(date) {
   const d = S.M.days.find((x) => x.date === date);
@@ -480,6 +504,7 @@ function dayPanel(date) {
         <select name="type">${Object.entries(MARKS).map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select>
         <label>até <input type="date" name="until" value="${date}" min="${date}"></label>
       </div>
+      <label>Horas abonadas <input type="time" name="minutes"> <span class="muted small">em branco = dia todo; só para um dia (ex.: atestado de 2 h)</span></label>
       <input name="note" placeholder="Observação (opcional)">
       <button type="submit">Lançar ocorrência</button>
     </form>
@@ -702,6 +727,10 @@ document.addEventListener('click', async (ev) => {
     else if (a === 'month') { S.month = shiftMonth(S.month, Number(t.dataset.d)); loadTab(); }
     else if (a === 'year') { S.month = shiftMonth(S.month, 12 * Number(t.dataset.d)); loadTab(); }
     else if (a === 'print') window.print();
+    else if (a === 'remove-period') {
+      if (!confirm(`Remover ${MARKS[t.dataset.type]} de ${ddmmyyyy(t.dataset.date)} a ${ddmmyyyy(t.dataset.until)}?`)) return;
+      await api('POST', '/api/marks/remove-range', { employee_id: S.empId, type: t.dataset.type, date: t.dataset.date, until: t.dataset.until }); toast('Removido'); loadTab();
+    }
     else if (a === 'open-espelho') { S.empId = Number(t.dataset.id); S.tab = 'espelho'; render(); }
     else if (a === 'day') { $('#day-panel').innerHTML = dayPanel(t.dataset.date).s; $('#day-panel').scrollIntoView({ behavior: 'smooth' }); }
     else if (a === 'edit-punch') { $('#day-panel').innerHTML = punchPanel(Number(t.dataset.id)).s; $('#day-panel').scrollIntoView({ behavior: 'smooth' }); }
@@ -826,7 +855,8 @@ document.addEventListener('submit', async (ev) => {
     } else if (kind === 'fix-punch') {
       await api('POST', '/api/punches', { employee_id: S.empId, work_date: f.dataset.date, kind: fd.kind, hm: fd.hm, next_day: !!fd.next_day, reason: fd.reason, replaces_id: Number(f.dataset.id) }); toast('Marcação corrigida'); loadTab();
     } else if (kind === 'mark') {
-      await api('POST', '/api/marks', { employee_id: S.empId, date: f.dataset.date, until: fd.until, type: fd.type, note: fd.note }); toast('Ocorrência lançada'); loadTab();
+      const minutes = fd.minutes ? parseHm(fd.minutes) : null;
+      await api('POST', '/api/marks', { employee_id: S.empId, date: f.dataset.date || fd.date, until: fd.until || f.dataset.date || fd.date, type: fd.type, note: fd.note, minutes }); toast('Ocorrência lançada'); loadTab();
     } else if (kind === 'holiday') {
       await api('POST', '/api/holidays', { date: fd.date, name: fd.name, recurring: !!fd.recurring, ignore: !!fd.ignore }); toast('Feriado adicionado'); loadTab();
     } else if (kind === 'emp') {
